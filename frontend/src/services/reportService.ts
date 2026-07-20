@@ -37,10 +37,11 @@ export const reportService = {
     return response.data;
   },
 
-  getVisualizationFile: async (filePath: string): Promise<string> => {
-    const response = await api.get(`/analysis/visualization/file`, {
-      params: { file_path: filePath },
-    });
+  getArtifact: async (artifactUrl: string): Promise<Blob> => {
+    if (!/^\/artifacts\/[0-9a-f-]{36}$/.test(artifactUrl)) {
+      throw new Error('Invalid artifact URL');
+    }
+    const response = await api.get(artifactUrl, { responseType: 'blob' });
     return response.data;
   },
 

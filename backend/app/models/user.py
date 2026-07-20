@@ -19,3 +19,4 @@ class User(Base):
     # Relationships
     reports = relationship("Report", back_populates="owner")
     analyses = relationship("Analysis", back_populates="user")
+    artifacts = relationship("Artifact", back_populates="owner", cascade="all, delete-orphan")

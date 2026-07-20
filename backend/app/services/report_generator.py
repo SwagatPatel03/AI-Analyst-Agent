@@ -281,7 +281,8 @@ class ReportGenerator:
         predictions: Dict[str, Any],
         visualizations: list = None,
         report_id: int = None,
-        generate_pdf: bool = True
+        generate_pdf: bool = True,
+        output_dir: str = "outputs/reports",
     ) -> Dict[str, str]:
         """
         Generate AI-powered comprehensive report using Gemini
@@ -326,7 +327,7 @@ class ReportGenerator:
         
         # 1. Save Markdown
         print("  📝 Saving Markdown...")
-        md_path = f"outputs/reports/markdown/report_{report_id}_{safe_name}_{timestamp}.md"
+        md_path = os.path.join(output_dir, "markdown", f"report_{report_id}_{safe_name}_{timestamp}.md")
         os.makedirs(os.path.dirname(md_path), exist_ok=True)
         
         # Add metadata to markdown
@@ -517,7 +518,7 @@ word_count: {word_count}
             "</html>"
         )
         
-        html_path = f"outputs/reports/html/report_{report_id}_{safe_name}_{timestamp}.html"
+        html_path = os.path.join(output_dir, "html", f"report_{report_id}_{safe_name}_{timestamp}.html")
         os.makedirs(os.path.dirname(html_path), exist_ok=True)
         with open(html_path, 'w', encoding='utf-8') as f:
             f.write(html_template)
@@ -535,7 +536,7 @@ word_count: {word_count}
                 print("  📄 Generating PDF...")
                 from xhtml2pdf import pisa
                 
-                pdf_path = f"outputs/reports/pdf/report_{report_id}_{safe_name}_{timestamp}.pdf"
+                pdf_path = os.path.join(output_dir, "pdf", f"report_{report_id}_{safe_name}_{timestamp}.pdf")
                 os.makedirs(os.path.dirname(pdf_path), exist_ok=True)
                 
                 # Convert HTML to PDF
@@ -562,7 +563,7 @@ word_count: {word_count}
                 # Try fallback to WeasyPrint (for Linux/Mac)
                 try:
                     from weasyprint import HTML as WeasyHTML
-                    pdf_path = f"outputs/reports/pdf/report_{report_id}_{safe_name}_{timestamp}.pdf"
+                    pdf_path = os.path.join(output_dir, "pdf", f"report_{report_id}_{safe_name}_{timestamp}.pdf")
                     os.makedirs(os.path.dirname(pdf_path), exist_ok=True)
                     WeasyHTML(string=html_template).write_pdf(pdf_path)
                     result["pdf"] = pdf_path

@@ -15,6 +15,7 @@ import {
   TrendingUp
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { useArtifactUrls } from '../../hooks/useArtifactUrls';
 import { reportService } from '../../services/reportService';
 import type { AgenticAnalysisResult, ChatMessage as APIChatMessage, LeadAnalysis, Predictions, Report } from '../../types';
 import { getErrorMessage } from '../../utils/helpers';
@@ -52,6 +53,8 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
   const [success, setSuccess] = useState('');
   const [showCustomBuilder, setShowCustomBuilder] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const visualizationArtifactUrls = useArtifactUrls(visualizations);
+  const customArtifactUrls = useArtifactUrls(customVisualizations);
 
   // Format analysis output with proper styling
   const formatAnalysisOutput = (text: string) => {
@@ -827,11 +830,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                     </h3>
                     <div className="space-y-4">
                       {customVisualizations.map((viz, idx) => {
-                        const cleanPath = viz
-                          .replace(/\\/g, '/')
-                          .replace(/^outputs\//, '');
-                        const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-                        const fullUrl = `${apiBaseUrl}/static/${cleanPath}`;
+                        const fullUrl = customArtifactUrls[viz];
                         
                         return (
                           <div key={idx} className="overflow-hidden bg-white border-2 border-purple-100 shadow-md rounded-xl">
@@ -870,11 +869,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                   </h3>
                   <div className="space-y-4">
                     {Array.isArray(visualizations) && visualizations.map((viz, idx) => {
-                      const cleanPath = viz
-                        .replace(/\\/g, '/')
-                        .replace(/^outputs\//, '');
-                      const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-                      const fullUrl = `${apiBaseUrl}/static/${cleanPath}`;
+                      const fullUrl = visualizationArtifactUrls[viz];
                       
                       return (
                         <div key={idx} className="overflow-hidden bg-white shadow-md rounded-xl">

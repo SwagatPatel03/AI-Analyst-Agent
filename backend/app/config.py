@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings
-from typing import List
+from typing import List, Optional
 
 class Settings(BaseSettings):
     # Application
@@ -30,6 +30,16 @@ class Settings(BaseSettings):
     # File Upload
     MAX_UPLOAD_SIZE: int = 50000000
     ALLOWED_EXTENSIONS: str = "pdf,xlsx,xls,csv"
+
+    # Artifact storage. Local storage is the no-AWS development default.
+    ARTIFACT_STORE: str = "local"
+    ARTIFACT_LOCAL_ROOT: str = "artifact_data"
+    ARTIFACT_URL_EXPIRE_SECONDS: int = 300
+    AWS_S3_BUCKET: Optional[str] = None
+    AWS_S3_REGION: Optional[str] = None
+    AWS_S3_ENDPOINT_URL: Optional[str] = None
+    AWS_S3_SERVER_SIDE_ENCRYPTION: str = "AES256"
+    AWS_S3_KMS_KEY_ID: Optional[str] = None
     
     # CORS
     CORS_ORIGINS: str

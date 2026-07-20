@@ -51,6 +51,26 @@ ai-analyst-agent/
 ### Key Backend Modules
 - `app/main.py`: FastAPI entrypoint
 - `app/routes/`: API endpoints (upload, report, auth, chatbot)
+
+### Artifact storage
+
+Local development uses `ARTIFACT_STORE=local` and writes durable objects below
+`ARTIFACT_LOCAL_ROOT`. Production should set `ARTIFACT_STORE=s3`,
+`AWS_S3_BUCKET`, and `AWS_S3_REGION`. Report object keys and metadata live in
+PostgreSQL; request handlers use temporary files only when a processing library
+requires a filesystem path.
+
+Apply the Alembic migration before starting the updated API:
+
+```bash
+cd backend
+alembic upgrade head
+```
+
+The private, encrypted, versioned bucket and lifecycle cleanup policy can be
+created from `backend/infra/artifact-bucket.yaml`. The API role needs
+`s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` for the bucket's `users/*`
+prefix. Install test tooling with `pip install -r requirements-dev.txt`.
 - `app/services/`: Extraction, ML, report generation, email
 - `app/models/`: SQLAlchemy models (User, Report, Analysis)
 - `app/utils/`: Helpers (Gemini client, PDF, Excel)

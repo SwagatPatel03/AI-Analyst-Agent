@@ -3,7 +3,6 @@ Lead Generator Service - Adapted from Friend's Email Pipeline
 Converts financial analysis results into investment opportunities and emails stakeholders
 """
 
-import os
 import json
 from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
@@ -13,6 +12,7 @@ from app.models.user import User
 from app.utils.groq_client import GroqClient
 from app.services.email_service import EmailService
 from app.config import settings
+from app.services.artifact_service import EXTRACTED_JSON, materialize_artifact
 
 
 class LeadGeneratorService:
@@ -52,13 +52,16 @@ class LeadGeneratorService:
         if not report:
             raise ValueError(f"Report {report_id} not found")
         
-        # Check if extracted data exists
-        if not report.extracted_data_path or not os.path.exists(report.extracted_data_path):
-            raise ValueError(f"No extracted data found for report {report_id}. Please run data extraction first.")
-        
-        # Load extracted data from file
-        with open(report.extracted_data_path, 'r') as f:
-            extracted_data = json.load(f)
+        try:
+            with materialize_artifact(
+                db, report.id, report.user_id, EXTRACTED_JSON, suffix=".json"
+            ) as extracted_path:
+                with open(extracted_path, "r", encoding="utf-8") as data_file:
+                    extracted_data = json.load(data_file)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"No extracted data found for report {report_id}. Please run data extraction first."
+            ) from exc
         
         # Get predictions (optional - can work without them)
         analysis = db.query(Analysis).filter(

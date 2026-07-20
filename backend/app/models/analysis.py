@@ -10,9 +10,9 @@ class Analysis(Base):
     report_id = Column(Integer, ForeignKey("reports.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     analysis_type = Column(String)  # visualization, prediction, summary
-    visualizations = Column(JSON)  # List of visualization file paths
+    visualizations = Column(JSON)  # List of visualization artifact IDs
     ml_predictions = Column(JSON)  # Growth and sales predictions
-    generated_report_path = Column(String)
+    generated_report_path = Column(String)  # Deprecated report-markdown object key
     chat_history = Column(JSON)  # Store chat conversations
     created_at = Column(DateTime, default=datetime.utcnow)
     

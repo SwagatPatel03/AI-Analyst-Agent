@@ -14,8 +14,8 @@ import openpyxl
 class VisualizationService:
     """Service for generating interactive financial visualizations from Excel files"""
     
-    def __init__(self):
-        self.output_dir = "outputs/visualizations"
+    def __init__(self, output_dir: str = "outputs/visualizations"):
+        self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
     
     def _load_excel_workbook(self, excel_path: str):
