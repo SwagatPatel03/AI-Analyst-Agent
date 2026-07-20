@@ -1,7 +1,7 @@
 """Report upload routes backed by the configured ArtifactStore."""
 
+from datetime import datetime
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
@@ -9,27 +9,22 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
+from app.models.processing_job import ProcessingJob
 from app.models.report import Report
 from app.routes.auth import oauth2_scheme
 from app.services import auth_service
 from app.services.artifact_service import (
-    EXTRACTED_JSON,
-    FINANCIALS_XLSX,
-    ML_DATA_JSON,
     SOURCE_PDF,
     delete_report_artifacts,
-    materialize_artifact,
     upload_report_artifact,
 )
-from app.services.data_extractor import data_extractor
-from app.services.data_validator import data_validator
-from app.services.excel_generator_v2 import excel_generator_v2
+from app.services.job_queue import enqueue_processing_job
 
 
 router = APIRouter(prefix="/upload", tags=["Upload"])
 
 
-@router.post("/report")
+@router.post("/report", status_code=status.HTTP_202_ACCEPTED)
 async def upload_report(
     file: UploadFile = File(...),
     company_name: str = Form(...),
@@ -37,17 +32,17 @@ async def upload_report(
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
 ):
-    """Upload a report, process it in temporary files, and persist artifacts."""
+    """Persist the source artifact and enqueue durable background processing."""
     user = auth_service.get_current_user(db, token)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid authentication")
 
     original_filename = file.filename or "source.pdf"
     file_ext = Path(original_filename).suffix.lstrip(".").lower()
-    if file_ext not in settings.allowed_extensions_list:
+    if file_ext != "pdf" or file_ext not in settings.allowed_extensions_list:
         raise HTTPException(
             status_code=400,
-            detail=f"File type not allowed. Allowed: {settings.ALLOWED_EXTENSIONS}",
+            detail="Only PDF annual reports are supported",
         )
 
     file.file.seek(0, 2)
@@ -63,11 +58,10 @@ async def upload_report(
         report_year=report_year,
         filename=original_filename,
         file_type=file_ext,
-        status="processing",
+        status="queued",
     )
     db.add(report)
-    db.commit()
-    db.refresh(report)
+    db.flush()
 
     try:
         file.file.seek(0)
@@ -81,68 +75,47 @@ async def upload_report(
         )
         # Compatibility only: legacy columns now hold object keys, not paths.
         report.file_path = source_artifact.storage_key
-        db.commit()
-
-        with materialize_artifact(
-            db, report.id, user.id, SOURCE_PDF, suffix=".pdf"
-        ) as source_path, TemporaryDirectory(prefix="finalyst-output-") as output_dir:
-            extracted_data = data_extractor.extract_from_pdf(source_path, company_name)
-            cleaned_data = data_validator.validate_and_clean(extracted_data["financial_data"])
-
-            json_path = Path(output_dir) / "extracted.json"
-            ml_data_path = Path(output_dir) / "ml-data.json"
-            excel_path = Path(output_dir) / "financials.xlsx"
-            data_extractor.save_extracted_data(cleaned_data, str(json_path))
-            ml_ready_data = extracted_data.get("ml_ready_data")
-            if ml_ready_data:
-                data_extractor.save_extracted_data(ml_ready_data, str(ml_data_path))
-            excel_generator_v2.generate_excel(cleaned_data, str(excel_path))
-
-            extracted_artifact = upload_report_artifact(
-                db, report.id, user.id, EXTRACTED_JSON, json_path
-            )
-            financials_artifact = upload_report_artifact(
-                db, report.id, user.id, FINANCIALS_XLSX, excel_path
-            )
-            ml_data_artifact = (
-                upload_report_artifact(
-                    db, report.id, user.id, ML_DATA_JSON, ml_data_path
-                )
-                if ml_ready_data
-                else None
-            )
-
-        report.extracted_data_path = extracted_artifact.storage_key
-        report.ml_data_path = (
-            ml_data_artifact.storage_key if ml_data_artifact else None
+        job = ProcessingJob(
+            report_id=report.id,
+            status="queued",
+            stage="queued",
+            progress=0,
+            attempts=0,
         )
-        report.excel_path = financials_artifact.storage_key
-        report.status = "completed"
+        db.add(job)
+        db.flush()
         db.commit()
-
-        return {
-            "message": "Report processed successfully",
-            "report_id": report.id,
-            "company_name": company_name,
-            "artifacts": {
-                SOURCE_PDF: source_artifact.id,
-                EXTRACTED_JSON: extracted_artifact.id,
-                FINANCIALS_XLSX: financials_artifact.id,
-                **(
-                    {ML_DATA_JSON: ml_data_artifact.id}
-                    if ml_data_artifact
-                    else {}
-                ),
-            },
-            "status": "completed",
-        }
     except Exception as exc:
         db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error storing report: {exc}")
+
+    try:
+        enqueue_processing_job(job.id)
+    except Exception as exc:
+        queued_job = db.query(ProcessingJob).filter(ProcessingJob.id == job.id).first()
         failed_report = db.query(Report).filter(Report.id == report.id).first()
+        if queued_job:
+            queued_job.status = "failed"
+            queued_job.stage = "queueing"
+            queued_job.error_code = "QUEUE_PUBLISH_FAILED"
+            queued_job.error_message = str(exc)[:4000]
+            queued_job.finished_at = datetime.utcnow()
         if failed_report:
             failed_report.status = "failed"
-            db.commit()
-        raise HTTPException(status_code=500, detail=f"Error processing report: {exc}")
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Report was stored but processing could not be queued",
+        )
+
+    return {
+        "message": "Report queued for processing",
+        "report_id": report.id,
+        "job_id": job.id,
+        "company_name": company_name,
+        "artifacts": {SOURCE_PDF: source_artifact.id},
+        "status": "queued",
+    }
 
 
 @router.get("/reports")

@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import engine, Base
-from app.routes import auth, upload, analysis, chatbot, report, leads, department_leads
+from app.routes import auth, upload, analysis, chatbot, report, leads, department_leads, jobs
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -35,6 +35,7 @@ app.include_router(chatbot.router)
 app.include_router(report.router)
 app.include_router(leads.router)  # Investment lead generation routes
 app.include_router(department_leads.router)  # Department lead extraction from Excel
+app.include_router(jobs.router)
 
 @app.get("/")
 async def root():
@@ -48,6 +49,7 @@ async def root():
             "analysis": "/analysis",
             "chatbot": "/chatbot",
             "report": "/report",
+            "jobs": "/jobs",
             "leads": "/leads"
         }
     }

@@ -35,8 +35,32 @@ export interface Report {
   company_name: string;
   report_year: number | null;
   filename: string;
-  status: 'uploaded' | 'processing' | 'completed' | 'failed';
+  status: 'uploaded' | 'queued' | 'processing' | 'completed' | 'failed';
   created_at: string;
+}
+
+export type ProcessingJobStatus = 'queued' | 'processing' | 'completed' | 'failed';
+
+export interface ProcessingJob {
+  id: string;
+  report_id: number;
+  status: ProcessingJobStatus;
+  stage: string;
+  progress: number;
+  attempts: number;
+  error_code: string | null;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ReportUploadResponse {
+  message: string;
+  report_id: number;
+  job_id: string;
+  company_name: string;
+  artifacts: Record<string, string>;
+  status: 'queued';
 }
 
 export interface FinancialData {

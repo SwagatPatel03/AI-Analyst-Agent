@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     AWS_S3_ENDPOINT_URL: Optional[str] = None
     AWS_S3_SERVER_SIDE_ENCRYPTION: str = "AES256"
     AWS_S3_KMS_KEY_ID: Optional[str] = None
+
+    # Asynchronous report processing.
+    AWS_SQS_QUEUE_URL: Optional[str] = None
+    AWS_SQS_ENDPOINT_URL: Optional[str] = None
+    SQS_MAX_ATTEMPTS: int = 3
+    SQS_VISIBILITY_TIMEOUT: int = 900
+    SQS_WAIT_TIME_SECONDS: int = 20
     
     # CORS
     CORS_ORIGINS: str

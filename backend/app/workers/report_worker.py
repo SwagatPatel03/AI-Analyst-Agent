@@ -1,0 +1,98 @@
+"""Long-polling SQS worker for report processing jobs."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+from app.config import settings
+from app.database import SessionLocal
+from app.models.processing_job import ProcessingJob
+from app.services.job_queue import get_sqs_client
+from app.services.report_processing import RetryableProcessingError, process_report
+
+
+logger = logging.getLogger(__name__)
+
+
+def handle_message(client, message: dict) -> None:
+    receipt_handle = message["ReceiptHandle"]
+    try:
+        payload = json.loads(message["Body"])
+        job_id = payload["job_id"]
+        if not isinstance(job_id, str) or not job_id:
+            raise ValueError("job_id must be a non-empty string")
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        logger.exception("Discarding an invalid report-processing message")
+        client.delete_message(
+            QueueUrl=settings.AWS_SQS_QUEUE_URL,
+            ReceiptHandle=receipt_handle,
+        )
+        return
+
+    db = SessionLocal()
+    try:
+        job = db.query(ProcessingJob).filter(ProcessingJob.id == job_id).first()
+        if job is None or job.status in {"completed", "failed"}:
+            client.delete_message(
+                QueueUrl=settings.AWS_SQS_QUEUE_URL,
+                ReceiptHandle=receipt_handle,
+            )
+            return
+        report_id = job.report_id
+    except Exception:
+        logger.exception("Could not resolve report job %s", job_id)
+        client.change_message_visibility(
+            QueueUrl=settings.AWS_SQS_QUEUE_URL,
+            ReceiptHandle=receipt_handle,
+            VisibilityTimeout=settings.SQS_VISIBILITY_TIMEOUT,
+        )
+        return
+    finally:
+        db.close()
+
+    try:
+        process_report(job_id, report_id)
+    except RetryableProcessingError:
+        logger.exception("Report job %s will be retried", job_id)
+        client.change_message_visibility(
+            QueueUrl=settings.AWS_SQS_QUEUE_URL,
+            ReceiptHandle=receipt_handle,
+            VisibilityTimeout=settings.SQS_VISIBILITY_TIMEOUT,
+        )
+        return
+    except Exception:
+        logger.exception("Unexpected worker failure for report job %s", job_id)
+        client.change_message_visibility(
+            QueueUrl=settings.AWS_SQS_QUEUE_URL,
+            ReceiptHandle=receipt_handle,
+            VisibilityTimeout=settings.SQS_VISIBILITY_TIMEOUT,
+        )
+        return
+
+    client.delete_message(
+        QueueUrl=settings.AWS_SQS_QUEUE_URL,
+        ReceiptHandle=receipt_handle,
+    )
+
+
+def run_forever() -> None:
+    if not settings.AWS_SQS_QUEUE_URL:
+        raise RuntimeError("AWS_SQS_QUEUE_URL is not configured")
+    client = get_sqs_client()
+    logger.info("Report worker is polling %s", settings.AWS_SQS_QUEUE_URL)
+    while True:
+        response = client.receive_message(
+            QueueUrl=settings.AWS_SQS_QUEUE_URL,
+            MaxNumberOfMessages=1,
+            WaitTimeSeconds=settings.SQS_WAIT_TIME_SECONDS,
+            VisibilityTimeout=settings.SQS_VISIBILITY_TIMEOUT,
+            AttributeNames=["ApproximateReceiveCount"],
+        )
+        for message in response.get("Messages", []):
+            handle_message(client, message)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    run_forever()
