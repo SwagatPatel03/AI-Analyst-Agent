@@ -3,7 +3,6 @@ Main FastAPI application entry point
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import engine, Base
 from app.routes import auth, upload, analysis, chatbot, report, leads, department_leads
@@ -27,13 +26,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount static files
-app.mount("/static", StaticFiles(directory="outputs"), name="static")
-
 # Register all routes
 app.include_router(auth.router)
 app.include_router(upload.router)
 app.include_router(analysis.router)
+app.include_router(analysis.artifact_router)
 app.include_router(chatbot.router)
 app.include_router(report.router)
 app.include_router(leads.router)  # Investment lead generation routes

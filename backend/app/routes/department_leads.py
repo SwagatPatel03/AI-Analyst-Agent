@@ -13,6 +13,7 @@ from app.services.department_lead_service import DepartmentLeadExtractor
 from app.services.department_email_service import DepartmentEmailService
 from app.services import auth_service
 from app.routes.auth import oauth2_scheme
+from app.services.artifact_service import FINANCIALS_XLSX, find_artifact, materialize_artifact
 
 router = APIRouter(prefix="/api/department-leads", tags=["department-leads"])
 
@@ -53,28 +54,28 @@ async def extract_and_email_leads(
         # Get report to find Excel file
         from app.models.report import Report
         
-        report = db.query(Report).filter(Report.id == request.report_id).first()
+        report = db.query(Report).filter(
+            Report.id == request.report_id,
+            Report.user_id == current_user.id,
+        ).first()
         
         if not report:
             raise HTTPException(status_code=404, detail="Report not found")
         
         # Check if Excel file was generated
-        if not report.excel_path:
+        if not find_artifact(db, report.id, current_user.id, FINANCIALS_XLSX):
             raise HTTPException(
                 status_code=400, 
                 detail="Excel file not generated yet. Please wait for report processing to complete."
             )
         
-        if not os.path.exists(report.excel_path):
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Excel file not found at: {report.excel_path}"
-            )
-        
         # Extract leads from generated Excel
-        print(f"🔍 Extracting department leads from generated Excel: {report.excel_path}")
+        print("Extracting department leads from the financials artifact")
         extractor = DepartmentLeadExtractor()
-        leads_data = extractor.extract_leads_from_excel(report.excel_path)
+        with materialize_artifact(
+            db, report.id, current_user.id, FINANCIALS_XLSX, suffix=".xlsx"
+        ) as excel_path:
+            leads_data = extractor.extract_leads_from_excel(excel_path)
         
         # Send email if requested
         email_sent = False
@@ -83,7 +84,7 @@ async def extract_and_email_leads(
             email_service = DepartmentEmailService()
             email_sent = email_service.send_department_leads(
                 leads_data=leads_data,
-                source_filename=os.path.basename(report.excel_path)
+                source_filename="financials.xlsx"
             )
         
         return ExtractLeadsResponse(

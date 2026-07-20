@@ -1,6 +1,7 @@
 import { BarChart3, ExternalLink, Info, Sparkles } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { useArtifactUrls } from '../../hooks/useArtifactUrls';
 import { reportService } from '../../services/reportService';
 import type { Report } from '../../types';
 import { getErrorMessage } from '../../utils/helpers';
@@ -19,6 +20,8 @@ const ChartsPage: React.FC = () => {
   const [showCustomBuilder, setShowCustomBuilder] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const visualizationArtifactUrls = useArtifactUrls(visualizations);
+  const customArtifactUrls = useArtifactUrls(customVisualizations);
 
   useEffect(() => {
     fetchReport();
@@ -221,11 +224,7 @@ const ChartsPage: React.FC = () => {
                 </h2>
                 <div className="charts-grid">
                   {customVisualizations.map((viz, idx) => {
-                    const cleanPath = viz
-                      .replace(/\\/g, '/')
-                      .replace(/^outputs\//, '');
-                    const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-                    const fullUrl = `${apiBaseUrl}/static/${cleanPath}`;
+                    const fullUrl = customArtifactUrls[viz];
                     
                     return (
                       <div key={idx} className="chart-card chart-card-custom">
@@ -265,11 +264,7 @@ const ChartsPage: React.FC = () => {
                 </h2>
                 <div className="charts-grid">
                   {visualizations.map((viz, idx) => {
-                    const cleanPath = viz
-                      .replace(/\\/g, '/')
-                      .replace(/^outputs\//, '');
-                    const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
-                    const fullUrl = `${apiBaseUrl}/static/${cleanPath}`;
+                    const fullUrl = visualizationArtifactUrls[viz];
                     
                     return (
                       <div key={idx} className="chart-card">

@@ -177,7 +177,8 @@ class CustomVisualizationService:
         self,
         excel_path: str,
         report_id: int,
-        chart_config: Dict[str, Any]
+        chart_config: Dict[str, Any],
+        output_dir: str = None,
     ) -> str:
         """
         Create a custom chart based on user configuration
@@ -305,11 +306,21 @@ class CustomVisualizationService:
                 )
             else:
                 # Fallback to bar chart
-                return self.create_custom_chart(excel_path, report_id, {**chart_config, 'chart_type': 'bar'})
+                return self.create_custom_chart(
+                    excel_path,
+                    report_id,
+                    {**chart_config, 'chart_type': 'bar'},
+                    output_dir=output_dir,
+                )
         
         else:
             # Default to bar chart
-            return self.create_custom_chart(excel_path, report_id, {**chart_config, 'chart_type': 'bar'})
+            return self.create_custom_chart(
+                excel_path,
+                report_id,
+                {**chart_config, 'chart_type': 'bar'},
+                output_dir=output_dir,
+            )
         
         # Style the chart
         fig.update_layout(
@@ -320,8 +331,10 @@ class CustomVisualizationService:
         )
         
         # Save chart
-        filename = f"custom_{report_id}_{chart_config.get('chart_type', 'chart')}_{len(os.listdir(self.output_dir))}.html"
-        output_path = os.path.join(self.output_dir, filename)
+        target_dir = output_dir or self.output_dir
+        os.makedirs(target_dir, exist_ok=True)
+        filename = f"custom_{report_id}_{chart_config.get('chart_type', 'chart')}_{len(os.listdir(target_dir))}.html"
+        output_path = os.path.join(target_dir, filename)
         fig.write_html(output_path)
         
         return output_path
