@@ -24,3 +24,9 @@ class Report(Base):
     owner = relationship("User", back_populates="reports")
     analyses = relationship("Analysis", back_populates="report")
     artifacts = relationship("Artifact", back_populates="report", cascade="all, delete-orphan")
+    processing_jobs = relationship(
+        "ProcessingJob",
+        back_populates="report",
+        cascade="all, delete-orphan",
+        order_by="ProcessingJob.started_at",
+    )

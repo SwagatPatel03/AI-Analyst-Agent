@@ -71,6 +71,22 @@ The private, encrypted, versioned bucket and lifecycle cleanup policy can be
 created from `backend/infra/artifact-bucket.yaml`. The API role needs
 `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` for the bucket's `users/*`
 prefix. Install test tooling with `pip install -r requirements-dev.txt`.
+
+### Async report worker
+
+Report uploads persist the source artifact, create a queued processing job, and
+publish its ID to SQS before returning `202 Accepted`. Configure
+`AWS_SQS_QUEUE_URL`, deploy `backend/infra/report-processing-queue.yaml`, and
+run the worker separately from the API:
+
+```bash
+cd backend
+python -m app.workers.report_worker
+```
+
+Clients poll `GET /jobs/{job_id}` for stage, progress, retry, and terminal
+status. The API role needs `sqs:SendMessage`; the worker role needs
+`sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:ChangeMessageVisibility`.
 - `app/services/`: Extraction, ML, report generation, email
 - `app/models/`: SQLAlchemy models (User, Report, Analysis)
 - `app/utils/`: Helpers (Gemini client, PDF, Excel)

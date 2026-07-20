@@ -250,11 +250,11 @@ const Dashboard: React.FC = () => {
                     </div>
                   )}
 
-                  {report.status === 'processing' && (
+                  {(report.status === 'queued' || report.status === 'processing') && (
                     <div className="report-card-footer">
                       <div className="report-card-processing">
                         <div className="report-card-spinner"></div>
-                        <span>Processing document...</span>
+                        <span>{report.status === 'queued' ? 'Queued for processing...' : 'Processing document...'}</span>
                       </div>
                     </div>
                   )}

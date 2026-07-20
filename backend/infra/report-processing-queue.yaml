@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: SQS queue and dead-letter queue for Finalyst report processing
+
+Parameters:
+  QueueName:
+    Type: String
+    Default: finalyst-report-processing
+  MaxReceiveCount:
+    Type: Number
+    Default: 3
+
+Resources:
+  ReportProcessingDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${QueueName}-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  ReportProcessingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Ref QueueName
+      ReceiveMessageWaitTimeSeconds: 20
+      VisibilityTimeout: 900
+      MessageRetentionPeriod: 345600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ReportProcessingDeadLetterQueue.Arn
+        maxReceiveCount: !Ref MaxReceiveCount
+
+Outputs:
+  QueueUrl:
+    Value: !Ref ReportProcessingQueue
+  QueueArn:
+    Value: !GetAtt ReportProcessingQueue.Arn
+  DeadLetterQueueArn:
+    Value: !GetAtt ReportProcessingDeadLetterQueue.Arn

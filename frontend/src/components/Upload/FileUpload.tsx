@@ -16,6 +16,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onUploadComplete }) => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [processingStage, setProcessingStage] = useState('uploading');
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -78,34 +79,27 @@ const FileUpload: React.FC<FileUploadProps> = ({ onUploadComplete }) => {
     setLoading(true);
     setError('');
     setProgress(0);
-
-    // Simulate progress (since we can't track actual upload progress easily)
-    const progressInterval = setInterval(() => {
-      setProgress(prev => {
-        if (prev >= 90) {
-          clearInterval(progressInterval);
-          return 90;
-        }
-        return prev + 10;
-      });
-    }, 300);
+    setProcessingStage('uploading');
 
     try {
-      await reportService.uploadReport(
+      const upload = await reportService.uploadReport(
         file,
         companyName,
         reportYear ? parseInt(reportYear) : undefined
       );
-      
-      clearInterval(progressInterval);
+      setProcessingStage('queued');
+      await reportService.waitForJob(upload.job_id, job => {
+        setProgress(job.progress);
+        setProcessingStage(job.stage);
+      });
       setProgress(100);
+      setProcessingStage('completed');
       setSuccess(true);
       
       setTimeout(() => {
         onUploadComplete();
       }, 1500);
     } catch (err: unknown) {
-      clearInterval(progressInterval);
       setProgress(0);
       setError(getErrorMessage(err) || 'Upload failed. Please try again.');
     } finally {
@@ -276,7 +270,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onUploadComplete }) => {
       {loading && progress > 0 && (
         <div className="upload-progress">
           <div className="upload-progress-text flex justify-between">
-            <span>Uploading...</span>
+            <span>{processingStage === 'uploading' ? 'Uploading...' : `Processing: ${processingStage.replace(/_/g, ' ')}`}</span>
             <span>{progress}%</span>
           </div>
           <div className="upload-progress-bar">
@@ -299,7 +293,7 @@ const FileUpload: React.FC<FileUploadProps> = ({ onUploadComplete }) => {
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
             </svg>
-            Processing Report...
+            {processingStage === 'uploading' ? 'Uploading Report...' : 'Processing Report...'}
           </span>
         ) : success ? (
           <span className="flex items-center">
