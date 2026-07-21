@@ -209,11 +209,6 @@ export const reportService = {
     return response.data;
   },
 
-  executeCustomCode: async (reportId: number, code: string): Promise<unknown> => {
-    const response = await api.post(`/chatbot/agent/execute-code/${reportId}`, { code });
-    return response.data;
-  },
-
   // ==================== DEPARTMENT LEADS ENDPOINTS ====================
   
   extractDepartmentLeads: async (reportId: number, sendEmail: boolean = true): Promise<{

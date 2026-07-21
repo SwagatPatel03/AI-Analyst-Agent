@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
 from app.config import settings
 from app.database import SessionLocal
@@ -13,6 +17,38 @@ from app.services.report_processing import RetryableProcessingError, process_rep
 
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def visibility_heartbeat(client: Any, receipt_handle: str) -> Iterator[None]:
+    """Keep an in-flight message hidden while its report is processing."""
+    stop_event = threading.Event()
+
+    def extend_visibility() -> None:
+        while not stop_event.wait(settings.SQS_VISIBILITY_HEARTBEAT_SECONDS):
+            try:
+                client.change_message_visibility(
+                    QueueUrl=settings.AWS_SQS_QUEUE_URL,
+                    ReceiptHandle=receipt_handle,
+                    VisibilityTimeout=settings.SQS_VISIBILITY_TIMEOUT,
+                )
+            except Exception:
+                logger.exception(
+                    "Could not extend visibility for report message %s",
+                    receipt_handle,
+                )
+
+    heartbeat_thread = threading.Thread(
+        target=extend_visibility,
+        name="report-message-visibility-heartbeat",
+        daemon=True,
+    )
+    heartbeat_thread.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        heartbeat_thread.join()
 
 
 def handle_message(client, message: dict) -> None:
@@ -52,7 +88,8 @@ def handle_message(client, message: dict) -> None:
         db.close()
 
     try:
-        process_report(job_id, report_id)
+        with visibility_heartbeat(client, receipt_handle):
+            process_report(job_id, report_id)
     except RetryableProcessingError:
         logger.exception("Report job %s will be retried", job_id)
         client.change_message_visibility(

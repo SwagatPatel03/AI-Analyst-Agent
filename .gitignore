@@ -9,6 +9,8 @@ tests/
 !backend/tests/
 !backend/tests/test_artifact_store.py
 !backend/tests/test_async_jobs.py
+!backend/tests/test_analytical_tools.py
+!backend/tests/test_upload_filename.py
 # Ignore all markdown files except README.md and docs/README.md
 *.md
 !README.md

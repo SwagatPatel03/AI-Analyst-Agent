@@ -56,55 +56,6 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
   const visualizationArtifactUrls = useArtifactUrls(visualizations);
   const customArtifactUrls = useArtifactUrls(customVisualizations);
 
-  // Format analysis output with proper styling
-  const formatAnalysisOutput = (text: string) => {
-    const lines = text.split('\n');
-    return lines.map((line, index) => {
-      // Headings with === markers
-      if (line.trim().startsWith('===') && line.trim().endsWith('===')) {
-        const heading = line.replace(/===/g, '').trim();
-        return (
-          <h3 key={index} className="pb-2 mt-4 mb-3 text-lg font-bold text-blue-900 border-b-2 border-blue-300">
-            {heading}
-          </h3>
-        );
-      }
-      
-      // Section headings (all caps without ===)
-      if (line.trim() && line.trim() === line.trim().toUpperCase() && line.trim().length < 50 && !line.includes(':')) {
-        return (
-          <h4 key={index} className="mt-3 mb-2 font-semibold text-gray-800 text-md">
-            {line.trim()}
-          </h4>
-        );
-      }
-      
-      // Key-value pairs (contains colon)
-      if (line.includes(':') && !line.trim().startsWith('//')) {
-        const [key, ...valueParts] = line.split(':');
-        const value = valueParts.join(':').trim();
-        return (
-          <div key={index} className="flex items-baseline py-1">
-            <span className="mr-2 font-medium text-gray-700">{key.trim()}:</span>
-            <span className="text-gray-900">{value}</span>
-          </div>
-        );
-      }
-      
-      // Empty lines
-      if (line.trim() === '') {
-        return <div key={index} className="h-2"></div>;
-      }
-      
-      // Regular text
-      return (
-        <p key={index} className="py-1 text-gray-800">
-          {line}
-        </p>
-      );
-    });
-  };
-
   useEffect(() => {
     if (activeTab === 'overview' && !reportSummary) {
       loadReportSummary();
@@ -1149,7 +1100,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                 Agentic AI Analyst
               </h3>
               <p className="mb-6 text-gray-700">
-                Advanced AI agent that can perform custom analysis, calculations, and generate insights using code execution.
+                Advanced AI agent that performs calculations with validated, backend-run analytical tools.
               </p>
               
               <div className="space-y-4">
@@ -1195,17 +1146,10 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                 
                 {agentResult.success ? (
                   <div className="space-y-4">
-                    {agentResult.analysis && (
-                      <div className="p-4 border border-green-200 rounded-lg bg-green-50">
-                        <p className="mb-2 text-sm font-medium text-green-800">Analysis</p>
-                        <p className="text-gray-800 whitespace-pre-wrap">{agentResult.analysis}</p>
-                      </div>
-                    )}
-                    
-                    {agentResult.code_executed && (
+                    {agentResult.tool_call && (
                       <div className="p-4 border border-gray-200 rounded-lg bg-gray-50">
-                        <p className="mb-2 text-sm font-medium text-gray-700">Code Executed</p>
-                        <pre className="overflow-x-auto text-xs text-gray-800">{agentResult.code_executed}</pre>
+                        <p className="mb-2 text-sm font-medium text-gray-700">Validated Tool Call</p>
+                        <pre className="overflow-x-auto text-xs text-gray-800">{JSON.stringify(agentResult.tool_call, null, 2)}</pre>
                       </div>
                     )}
                     
@@ -1216,25 +1160,15 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                           <h3 className="text-lg font-bold text-blue-900">Analysis Results</h3>
                         </div>
                         
-                        {/* Display formatted output */}
-                        {typeof (agentResult.result as { output?: unknown }).output === 'string' && (
-                          <div className="p-4 bg-white rounded-lg shadow-sm">
-                            {formatAnalysisOutput((agentResult.result as { output?: string }).output!)}
-                          </div>
-                        )}
-                        
-                        {/* Display errors if they exist */}
-                        {typeof (agentResult.result as { errors?: unknown }).errors === 'string' && (
-                          <div className="p-4 mt-4 border border-red-200 rounded-lg bg-red-50">
-                            <div className="flex items-center mb-2">
-                              <AlertCircle className="w-4 h-4 mr-2 text-red-600" />
-                              <span className="font-semibold text-red-800">Errors:</span>
-                            </div>
-                            <pre className="text-sm text-red-700 whitespace-pre-wrap">
-                              {(agentResult.result as { errors?: string }).errors!}
-                            </pre>
-                          </div>
-                        )}
+                        <pre className="p-4 overflow-x-auto text-sm text-gray-800 bg-white rounded-lg shadow-sm">
+                          {JSON.stringify(agentResult.result, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+
+                    {agentResult.explanation && (
+                      <div className="p-4 border border-green-200 rounded-lg bg-green-50">
+                        <p className="text-gray-800 whitespace-pre-wrap">{agentResult.explanation}</p>
                       </div>
                     )}
                   </div>

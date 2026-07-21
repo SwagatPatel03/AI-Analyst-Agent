@@ -8,7 +8,6 @@ class GroqClient:
     def __init__(self):
         self.client = Groq(api_key=settings.GROQ_API_KEY)
         self.model = "llama-3.3-70b-versatile"  # 128k context - Best for chat/conversation
-        self.code_model = "qwen/qwen3-32b"  # Best for code generation/agentic tasks
     
     def create_comprehensive_extraction_prompt(self, company_name: str) -> str:
         """Create a comprehensive prompt for extracting ALL financial data"""
@@ -329,26 +328,19 @@ BEGIN EXTRACTION NOW."""
         
         return response.choices[0].message.content
     
-    def code_generation(self, messages: List[Dict[str, str]], temperature: float = 0.1, max_tokens: int = 2000) -> str:
-        """
-        Code generation using Qwen2.5-Coder model optimized for agentic tasks
-        
-        Args:
-            messages: List of message dicts with role and content
-            temperature: Lower = more deterministic (0.1 best for code)
-            max_tokens: Maximum response length
-            
-        Returns:
-            Generated code as string
-        """
+    def structured_completion(
+        self,
+        messages: List[Dict[str, str]],
+        max_tokens: int = 800,
+    ) -> str:
+        """Return a JSON object for subsequent application-side validation."""
         response = self.client.chat.completions.create(
-            model=self.code_model,  # Use Qwen for code generation
+            model=self.model,
             messages=messages,
-            temperature=temperature,  # Lower temperature for more accurate code
-            max_tokens=max_tokens
+            temperature=0,
+            max_tokens=max_tokens,
+            response_format={"type": "json_object"},
         )
-        
-                
         return response.choices[0].message.content
 
 groq_client = GroqClient()

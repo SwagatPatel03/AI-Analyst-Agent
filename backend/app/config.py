@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     AWS_SQS_ENDPOINT_URL: Optional[str] = None
     SQS_MAX_ATTEMPTS: int = 3
     SQS_VISIBILITY_TIMEOUT: int = 900
+    SQS_VISIBILITY_HEARTBEAT_SECONDS: int = 300
     SQS_WAIT_TIME_SECONDS: int = 20
     
     # CORS

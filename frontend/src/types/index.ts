@@ -135,14 +135,14 @@ export interface ChatMessage {
 export interface AgenticAnalysisResult {
   success: boolean;
   query: string;
-  // Textual analysis from the agent (optional)
-  analysis?: string;
-  // Raw code the agent may have executed
-  code_executed?: string;
-  // Structured result block when code execution returns output/errors
-  result?: { output?: string; errors?: string } | Record<string, unknown> | null;
+  tool_call?: {
+    name: 'calculate_ratio' | 'compare_periods' | 'detect_outliers' | 'rank_segments' | 'create_chart' | 'summarize_trends';
+    arguments: Record<string, unknown>;
+  } | null;
+  result?: Record<string, unknown> | null;
   explanation?: string;
   error?: string;
+  attempts?: number;
 }
 
 // Visualization types

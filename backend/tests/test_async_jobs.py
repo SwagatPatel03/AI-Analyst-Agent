@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
 from types import ModuleType
 
@@ -365,6 +366,46 @@ def test_worker_deletes_message_after_success(tmp_path, monkeypatch):
         {"QueueUrl": "https://sqs.example/jobs", "ReceiptHandle": "receipt-1"}
     ]
     assert client.visibility_changes == []
+
+
+def test_worker_extends_visibility_during_long_running_processing(
+    tmp_path, monkeypatch
+):
+    _, _, job_id = create_job_database(tmp_path, monkeypatch)
+    client = FakeSqsClient()
+    visibility_extended = threading.Event()
+    original_change_visibility = client.change_message_visibility
+    monkeypatch.setattr(settings, "AWS_SQS_QUEUE_URL", "https://sqs.example/jobs")
+    monkeypatch.setattr(settings, "SQS_VISIBILITY_TIMEOUT", 900)
+    monkeypatch.setattr(settings, "SQS_VISIBILITY_HEARTBEAT_SECONDS", 0.01)
+
+    def record_visibility_change(**kwargs):
+        original_change_visibility(**kwargs)
+        visibility_extended.set()
+
+    def process_long_running_report(queued_job_id, report_id):
+        assert queued_job_id == job_id
+        assert visibility_extended.wait(timeout=1)
+
+    monkeypatch.setattr(client, "change_message_visibility", record_visibility_change)
+    monkeypatch.setattr(
+        report_worker, "process_report", process_long_running_report
+    )
+
+    report_worker.handle_message(
+        client,
+        {"Body": json.dumps({"job_id": job_id}), "ReceiptHandle": "receipt-long"},
+    )
+
+    assert client.visibility_changes
+    assert client.visibility_changes[0] == {
+        "QueueUrl": "https://sqs.example/jobs",
+        "ReceiptHandle": "receipt-long",
+        "VisibilityTimeout": 900,
+    }
+    assert client.deleted == [
+        {"QueueUrl": "https://sqs.example/jobs", "ReceiptHandle": "receipt-long"}
+    ]
 
 
 def test_worker_keeps_message_for_retry(tmp_path, monkeypatch):

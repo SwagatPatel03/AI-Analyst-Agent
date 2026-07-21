@@ -113,9 +113,9 @@ const LandingPage: React.FC = () => {
               <div className="feature-icon feature-icon-yellow">
                 <Zap />
               </div>
-              <h3 className="feature-title">Code Agent</h3>
+              <h3 className="feature-title">Analysis Agent</h3>
               <p className="feature-description">
-                AI agent generates and executes custom analysis code on your financial data
+                AI agent routes requests through validated, backend-run analytical tools
               </p>
             </div>
 
