@@ -19,6 +19,7 @@ import { useArtifactUrls } from '../../hooks/useArtifactUrls';
 import { reportService } from '../../services/reportService';
 import type { AgenticAnalysisResult, ChatMessage as APIChatMessage, LeadAnalysis, Predictions, Report } from '../../types';
 import { getErrorMessage } from '../../utils/helpers';
+import ForecastingResults from '../ForecastingResults';
 import CustomVisualizationBuilder from './CustomVisualizationBuilder';
 
 interface AnalysisViewProps {
@@ -193,15 +194,15 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
       setLoading(true);
       setError('');
       
-      // Generate new predictions
+      // Generate a scenario analysis or evidence-gated forecast.
       const data = await reportService.generatePredictions(report.id);
       console.log('📈 Generate predictions result:', data);
       console.log('📈 Predictions data:', data.predictions);
       setPredictions(data.predictions);
-      setSuccess('Predictions generated successfully!');
+      setSuccess('Projection analysis generated successfully.');
     } catch (err: unknown) {
       console.error('❌ Generate predictions error:', err);
-      setError('Failed to generate predictions: ' + getErrorMessage(err));
+      setError('Failed to analyze revenue history: ' + getErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -563,7 +564,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
             {([
               { id: 'overview', label: 'Overview', icon: FileText },
               { id: 'visualizations', label: 'Charts', icon: BarChart3 },
-              { id: 'predictions', label: 'Predictions', icon: TrendingUp },
+              { id: 'predictions', label: 'Forecasting', icon: TrendingUp },
               { id: 'chat', label: 'Chatbot', icon: MessageSquare },
               { id: 'agent', label: 'AI Agent', icon: Sparkles },
               { id: 'email', label: 'Email & Leads', icon: Mail },
@@ -857,161 +858,25 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
             {loading ? (
               <div className="p-12 text-center bg-white shadow-md rounded-xl">
                 <div className="w-16 h-16 mx-auto mb-4 border-b-4 rounded-full animate-spin border-primary-600"></div>
-                <p className="font-medium text-gray-600">Generating predictions...</p>
-                <p className="mt-2 text-sm text-gray-500">Analyzing financial data with ML models</p>
+                <p className="font-medium text-gray-600">Evaluating revenue history...</p>
+                <p className="mt-2 text-sm text-gray-500">Testing whether the evidence supports a forecast</p>
               </div>
-            ) : predictions && predictions.growth_rate ? (
-              <>
-                {/* Growth Prediction */}
-                <div className="p-8 border shadow-md bg-gradient-to-br from-primary-50 to-blue-50 rounded-xl border-primary-200">
-                  <h3 className="flex items-center mb-6 text-2xl font-bold">
-                    <TrendingUp className="mr-2 h-7 w-7 text-primary-600" />
-                    Growth Prediction
-                  </h3>
-                  <div className="flex items-center justify-center mb-6">
-                    <div className="text-center">
-                      <p className="mb-2 text-6xl font-bold text-primary-600">
-                        {predictions.growth_rate.predicted}%
-                      </p>
-                      <p className="text-sm text-gray-600">Predicted Growth Rate</p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                    <div className="p-4 text-center bg-white rounded-lg">
-                      <p className="mb-1 text-sm text-gray-600">Lower Bound</p>
-                      <p className="text-2xl font-bold text-gray-900">{predictions.growth_rate.confidence_lower}%</p>
-                    </div>
-                    <div className="p-4 text-center bg-white rounded-lg">
-                      <p className="mb-1 text-sm text-gray-600">Confidence Level</p>
-                      <p className="text-2xl font-bold text-gray-900">{(predictions.growth_rate.confidence_level * 100).toFixed(0)}%</p>
-                    </div>
-                    <div className="p-4 text-center bg-white rounded-lg">
-                      <p className="mb-1 text-sm text-gray-600">Upper Bound</p>
-                      <p className="text-2xl font-bold text-gray-900">{predictions.growth_rate.confidence_upper}%</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Sales Forecast */}
-                <div className="p-6 bg-white shadow-md rounded-xl">
-                  <h3 className="flex items-center mb-4 text-xl font-bold">
-                    <BarChart3 className="w-6 h-6 mr-2 text-green-600" />
-                    Sales Forecast (Next 3 Years)
-                  </h3>
-                  <div className="space-y-3">
-                    {predictions.sales_forecast?.map((forecast, idx) => (
-                      <div key={idx} className="flex items-center justify-between p-4 border border-green-200 rounded-lg bg-gradient-to-r from-green-50 to-emerald-50">
-                        <div>
-                          <p className="font-semibold text-gray-900">Year {forecast.year}</p>
-                          <p className="text-sm text-gray-600">Growth: {forecast.growth_rate}%</p>
-                        </div>
-                        <p className="text-xl font-bold text-green-600">
-                          {forecast.predicted_revenue.toLocaleString()} {forecast.currency}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Segment Breakdown */}
-                {predictions.segment_breakdown && predictions.segment_breakdown.length > 0 && (
-                  <div className="p-6 bg-white shadow-md rounded-xl">
-                    <h3 className="mb-4 text-xl font-bold">Segment Breakdown</h3>
-                    <div className="space-y-3">
-                      {predictions.segment_breakdown.map((segment, idx) => (
-                        <div key={idx} className="flex items-center justify-between p-4 border border-gray-200 rounded-lg bg-gray-50">
-                          <div className="flex-1">
-                            <p className="font-semibold text-gray-900">{segment.segment}</p>
-                            <p className="text-sm text-gray-600">
-                              Current: {segment.current_revenue.toLocaleString()} ({segment.proportion}%)
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className={`text-lg font-bold ${segment.predicted_growth >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                              {segment.predicted_growth >= 0 ? '+' : ''}{segment.predicted_growth}%
-                            </p>
-                            <p className="text-xs text-gray-500">Predicted Growth</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Recommendations */}
-                <div className="p-6 bg-white shadow-md rounded-xl">
-                  <h3 className="flex items-center mb-4 text-xl font-bold">
-                    <Info className="w-6 h-6 mr-2 text-blue-600" />
-                    Investment Recommendations
-                  </h3>
-                  <ul className="space-y-3">
-                    {predictions.recommendations?.map((rec, idx) => (
-                      <li key={idx} className="flex items-start p-4 border border-blue-200 rounded-lg bg-blue-50">
-                        <span className="flex items-center justify-center flex-shrink-0 w-6 h-6 mr-3 text-sm font-bold text-white bg-blue-600 rounded-full">
-                          {idx + 1}
-                        </span>
-                        <span className="text-gray-800">{typeof rec === 'string' ? rec : rec.description}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </>
-            ) : predictions && predictions.success === false ? (
-              // Handle error case - insufficient data
-              <div className="p-12 text-center bg-white shadow-md rounded-xl">
-                <div className="flex items-center justify-center w-20 h-20 mx-auto mb-6 bg-yellow-100 rounded-full">
-                  <span className="text-5xl">⚠️</span>
-                </div>
-                <h3 className="mb-4 text-2xl font-bold text-gray-900">
-                  {predictions.error || 'Unable to Generate Predictions'}
-                </h3>
-                
-                {predictions.recommendations && predictions.recommendations.length > 0 && (
-                  <div className="max-w-2xl mx-auto mt-8">
-                    <h4 className="mb-4 text-lg font-semibold text-gray-800">Recommendations:</h4>
-                    <div className="space-y-4 text-left">
-                      {predictions.recommendations.map((rec, idx) => (
-                        <div key={idx} className="p-4 border border-yellow-200 rounded-lg bg-yellow-50">
-                          {typeof rec === 'string' ? (
-                            <p className="text-sm text-gray-700">{rec}</p>
-                          ) : (
-                            <div className="flex items-start">
-                              {rec.icon && <span className="mr-3 text-3xl">{rec.icon}</span>}
-                              <div className="flex-1">
-                                {rec.title && (
-                                  <h5 className="mb-2 font-semibold text-gray-900">{rec.title}</h5>
-                                )}
-                                {rec.description && (
-                                  <p className="mb-2 text-sm text-gray-700">{rec.description}</p>
-                                )}
-                                {rec.action && (
-                                  <p className="text-xs font-medium text-blue-600">{rec.action}</p>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                
-                <div className="max-w-xl p-4 mx-auto mt-6 border border-blue-200 rounded-lg bg-blue-50">
-                  <p className="text-sm text-blue-800">
-                    💡 <strong>Tip:</strong> Make sure your Excel file contains complete financial statements including revenue, expenses, balance sheet data, and key financial ratios for accurate ML predictions.
-                  </p>
-                </div>
-              </div>
+            ) : predictions?.analysis_mode ? (
+              <ForecastingResults result={predictions} />
             ) : (
               <div className="p-12 text-center bg-white shadow-md rounded-xl">
                 <TrendingUp className="w-20 h-20 mx-auto mb-4 text-gray-300" />
-                <p className="mb-6 text-lg text-gray-500">No predictions generated yet</p>
-                <p className="mb-6 text-sm text-gray-400">Click the button below to generate ML-powered growth predictions and sales forecasts</p>
+                <p className="mb-6 text-lg text-gray-500">
+                  {predictions ? 'Stored analysis uses the previous format' : 'No projection analysis generated yet'}
+                </p>
+                <p className="mb-6 text-sm text-gray-400">
+                  Evaluate the revenue history for scenarios or a validated forecast
+                </p>
                 <button
                   onClick={generatePredictions}
                   className="px-8 py-4 text-lg font-semibold text-white transition-colors bg-green-600 rounded-lg shadow-lg hover:bg-green-700 hover:shadow-xl"
                 >
-                  📈 Generate Predictions
+                  Analyze Revenue History
                 </button>
               </div>
             )}

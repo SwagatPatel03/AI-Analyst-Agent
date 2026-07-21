@@ -21,7 +21,7 @@ Finalyst is a full-stack, AI-powered financial analyst platform that automates t
 - **Data Visualization**: Interactive charts and graphs for key metrics, trends, and segment breakdowns.
 - **AI Chatbot**: Conversational interface to query financials, ratios, and trends using natural language.
 - **Agentic Analyst**: Automated deep-dive analysis, SWOT, and executive summaries using LLMs (Groq, Gemini).
-- **ML Predictions**: Growth, sales, and risk forecasting using ensemble ML models and Monte Carlo simulation.
+- **Evidence-Gated Forecasting**: Revenue extrapolations are labeled as forecasts only when sufficient history is available and a tested method beats a naive baseline in walk-forward validation; otherwise the product shows conditional scenarios without probabilities or confidence claims.
 - **Comprehensive Report Generation**: Produces professional PDF/HTML/Markdown reports with executive summary, analysis, and recommendations.
 - **Email Automation**: Sends reports and alerts via email (Mailgun/SMTP).
 - **User Authentication**: Secure login, JWT-based auth, and user-specific report management.
@@ -43,7 +43,7 @@ ai-analyst-agent/
 - **Database**: PostgreSQL (SQLAlchemy ORM)
 - **Document Processing**: PyPDF2, pdfplumber, python-docx
 - **Data Extraction**: Custom logic + LLMs (Groq, Gemini)
-- **ML/AI**: Scikit-learn, ensemble models, Monte Carlo, OpenAI/Gemini APIs
+- **Forecasting/AI**: Baseline-tested statistical forecasting, conditional scenario projections, and Gemini/Groq APIs
 - **Email**: SMTP/Mailgun integration
 - **Auth**: JWT, OAuth2
 - **Testing**: Pytest
@@ -108,17 +108,14 @@ status. The API role needs `sqs:SendMessage`; the worker role needs
 
 ## Machine Learning & AI
 - **Extraction**: LLM-powered parsing of tables, text, and financials
-- **ML Models**: RandomForest, GradientBoost, Linear Regression (ensemble)
-- **Forecasting**: Growth, sales, and risk with confidence intervals
-- **Scenario Analysis**: Best/base/worst case projections
-- **Anomaly Detection**: Outlier and seasonality checks
-- **Industry Benchmarks**: Fallback to industry data if only one year available
+- **Forecasting**: Evidence-gated revenue forecasts that must beat a naive baseline in walk-forward validation
+- **Scenario Analysis**: Data-derived low/base/high projections when the evidence does not support a forecast
 - **LLM Summaries**: Executive summary, SWOT, and recommendations via Gemini/Groq
 
 ## Data Flow
 1. **User uploads annual report** (PDF/DOCX)
 2. **Backend extracts data** (tables, text, financials)
-3. **ML/AI modules analyze and predict** (growth, risk, scenarios)
+3. **Forecasting service evaluates the evidence** (validated forecast or scenario projection)
 4. **Reports generated** (PDF, HTML, Excel, JSON)
 5. **User interacts via dashboard and chatbot**
 6. **Reports/alerts sent via email**

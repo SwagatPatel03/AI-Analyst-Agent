@@ -99,31 +99,39 @@ export interface Predictions {
   error?: string;
   report_id?: number;
   timestamp?: string;
-  growth_rate?: {
-    predicted: number;
-    confidence_lower: number;
-    confidence_upper: number;
-    confidence_level: number;
-  };
-  sales_forecast?: Array<{
-    year: number;
-    predicted_revenue: number;
-    growth_rate: number;
-    currency: string;
+  analysis_mode: 'scenario_projection' | 'forecast';
+  data_points: number;
+  data_frequency: 'annual' | 'quarterly';
+  sufficient_for_forecast: boolean;
+  scenarios: ForecastScenario[];
+  assumptions: string[];
+  warnings: string[];
+  observed_periods?: ForecastValue[];
+  validation?: ForecastValidation[];
+  selected_model?: 'naive' | 'drift' | 'exponential_smoothing';
+  forecast?: Array<ForecastValue & {
+    growth_rate: number | null;
+    currency?: string;
   }>;
-  segment_breakdown?: Array<{
-    segment: string;
-    current_revenue: number;
-    proportion: number;
-    predicted_growth: number;
-  }>;
-  recommendations?: Array<string | {
-    category?: string;
-    icon?: string;
-    title?: string;
-    description?: string;
-    action?: string;
-  }>;
+}
+
+export interface ForecastValue {
+  period: string | number;
+  value: number;
+}
+
+export interface ForecastScenario {
+  name: 'downside' | 'base' | 'upside';
+  description: string;
+  growth_rate: number;
+  projections: ForecastValue[];
+}
+
+export interface ForecastValidation {
+  model: 'naive' | 'drift' | 'exponential_smoothing';
+  mae: number;
+  mape: number | null;
+  walk_forward_folds: number;
 }
 
 // Chat types

@@ -628,6 +628,17 @@ You are an expert financial analyst. Using the following structured JSON data fo
 {financial_data}
 ```
 
+## Forecasting Assessment (for reference):
+```json
+{json.dumps(predictions, indent=2, default=str)}
+```
+
+Treat `analysis_mode` as authoritative. When it is `scenario_projection`, describe
+the paths as conditional illustrations, not forecasts or probability-weighted
+outcomes. Do not invent confidence intervals, probabilities, benchmark data, or a
+single predicted growth rate. When it is `forecast`, report only the supplied
+forecast values and validation evidence.
+
 ## Required Sections:
 1. **Executive Summary** (2-3 concise, business-style paragraphs)
    - Summarize key financials (revenue, net income, growth rates, margins, ROE, etc.)
@@ -636,7 +647,7 @@ You are an expert financial analyst. Using the following structured JSON data fo
    - Use clear, non-generic language and cite specific numbers
 2. **Financial Performance Analysis**
 3. **Key Metrics Interpretation**
-4. **Growth Predictions and Forecast**
+4. **Forecasting Assessment or Scenario Projection**
 5. **Risk Assessment**
 6. **Performance Evaluation** (if data available)
 7. **Market Position** (if data available)
@@ -773,24 +784,30 @@ Generate the report now:
         predictions: Dict[str, Any]
     ) -> str:
         """
-        Generate a basic report when Gemini API is unavailable
-        Uses templates and available data to create a comprehensive report
+        Generate an evidence-aware report when Gemini API is unavailable.
         """
         from datetime import datetime
-        
-        # Extract key metrics
-        revenue = financial_data.get('revenue', 0)
-        net_income = financial_data.get('net_income', 0)
-        growth_rate = predictions.get('predicted_growth_rate', 0)
-        
-        # Get enhanced features if available
-        sales_forecast = predictions.get('sales_forecast', {})
-        scenarios = predictions.get('scenario_analysis', {})
-        risk_metrics = predictions.get('risk_assessment', {})
-        performance = predictions.get('performance_metrics', {})
-        industry_comp = predictions.get('industry_comparison', {})
-        
-        # Build report sections
+
+        def current_amount(value: Any) -> float:
+            if isinstance(value, dict):
+                for key in ("current", "current_year", "value", "amount"):
+                    if key in value:
+                        value = value[key]
+                        break
+                else:
+                    return 0.0
+            try:
+                return float(value or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        revenue = current_amount(financial_data.get("revenue", 0))
+        net_income = current_amount(financial_data.get("net_income", 0))
+        profit_margin = (net_income / revenue * 100) if revenue else None
+        analysis_mode = predictions.get("analysis_mode")
+        data_points = predictions.get("data_points", 0)
+        data_frequency = predictions.get("data_frequency", "unknown")
+
         report = f"""# Financial Analysis Report: {company_name}
 
 **Generated:** {datetime.now().strftime('%B %d, %Y')}  
@@ -800,169 +817,76 @@ Generate the report now:
 
 ## Executive Summary
 
-{company_name} demonstrates {"strong" if growth_rate > 15 else "moderate" if growth_rate > 5 else "stable"} financial performance with a current revenue of ${revenue:,.0f} and net income of ${net_income:,.0f}. Our ML-powered analysis projects a growth rate of **{growth_rate:.2f}%** for the coming year.
+This fallback report summarizes the supplied financial data for {company_name}. Current revenue is ${revenue:,.0f} and net income is ${net_income:,.0f}. Forecasting language below follows the evidence status returned by the forecasting service.
 
 ### Key Highlights
 
 - **Current Revenue:** ${revenue:,.0f}
 - **Net Income:** ${net_income:,.0f}
-- **Projected Growth Rate:** {growth_rate:.2f}%
-- **Profit Margin:** {(net_income/revenue*100):.2f}%
+- **Profit Margin:** {f'{profit_margin:.2f}%' if profit_margin is not None else 'Not available'}
 
 ---
 
-## Financial Performance Analysis
-
-### Revenue Growth Trajectory
-
-Based on historical data and advanced ML models (Linear Regression, Random Forest, Gradient Boosting), we project a **{growth_rate:.2f}% growth rate** for {company_name}.
+## Forecasting Assessment
 
 """
 
-        # Add sales forecast if available
-        if sales_forecast and sales_forecast.get('forecast'):
-            report += "### Multi-Year Sales Forecast\n\n"
-            report += "| Year | Projected Revenue | Growth Rate |\n"
-            report += "|------|------------------|-------------|\n"
-            
-            for year_data in sales_forecast['forecast'][:5]:
-                year = year_data.get('year', 'N/A')
-                projected = year_data.get('projected_sales', 0)
-                growth = year_data.get('growth_rate', growth_rate)
-                report += f"| {year} | ${projected:,.0f} | {growth:.2f}% |\n"
-            
+        if analysis_mode == "scenario_projection":
+            report += (
+                f"The available {data_points} {data_frequency} revenue periods do not "
+                "support labeling the result as a forecast. The following paths are "
+                "conditional illustrations and have no assigned probabilities.\n\n"
+            )
+            for scenario in predictions.get("scenarios", []):
+                name = str(scenario.get("name", "scenario")).title()
+                rate = scenario.get("growth_rate")
+                rate_text = f"{rate:.2f}% per period" if isinstance(rate, (int, float)) else "rate unavailable"
+                report += f"### {name} path ({rate_text})\n\n"
+                for point in scenario.get("projections", []):
+                    value = current_amount(point.get("value", 0))
+                    report += f"- {point.get('period', 'Next period')}: {value:,.2f}\n"
+                report += "\n"
+        elif analysis_mode == "forecast" and predictions.get("forecast"):
+            selected_model = str(predictions.get("selected_model", "validated method")).replace("_", " ")
+            report += (
+                f"A {selected_model} forecast is shown because it beat the naive baseline "
+                "in walk-forward validation.\n\n"
+            )
+            report += "| Period | Forecast value | Period growth |\n"
+            report += "|--------|----------------|---------------|\n"
+            for point in predictions["forecast"]:
+                value = current_amount(point.get("value", 0))
+                growth = point.get("growth_rate")
+                growth_text = f"{growth:.2f}%" if isinstance(growth, (int, float)) else "N/A"
+                report += f"| {point.get('period', 'Next period')} | {value:,.2f} | {growth_text} |\n"
             report += "\n"
-        
-        # Add scenario analysis if available
-        if scenarios and scenarios.get('scenarios'):
-            report += "### Scenario Analysis\n\n"
-            report += "Our Monte Carlo simulation (1,000 iterations) provides the following scenarios:\n\n"
-            
-            for scenario in scenarios['scenarios']:
-                scenario_type = scenario.get('scenario', 'Unknown')
-                growth = scenario.get('growth_rate', 0)
-                probability = scenario.get('probability', 0)
-                report += f"- **{scenario_type} Case:** {growth:.2f}% growth (Probability: {probability:.0f}%)\n"
-            
+        else:
+            report += "No forecasting assessment is available for this report.\n\n"
+
+        warnings = predictions.get("warnings", [])
+        assumptions = predictions.get("assumptions", [])
+        if warnings:
+            report += "### Warnings\n\n"
+            report += "".join(f"- {warning}\n" for warning in warnings)
             report += "\n"
-        
-        # Add risk assessment if available
-        if risk_metrics:
-            report += "### Risk Assessment\n\n"
-            
-            risk_level = risk_metrics.get('risk_level', 'Unknown')
-            risk_score = risk_metrics.get('risk_score', 0)
-            health_score = risk_metrics.get('financial_health_score', 0)
-            
-            report += f"- **Risk Level:** {risk_level}\n"
-            report += f"- **Risk Score:** {risk_score}/100\n"
-            report += f"- **Financial Health:** {health_score}/100\n"
-            
-            if risk_metrics.get('value_at_risk_95'):
-                var = risk_metrics['value_at_risk_95']
-                report += f"- **Value at Risk (95%):** ${var:,.0f}\n"
-            
+        if assumptions:
+            report += "### Assumptions\n\n"
+            report += "".join(f"- {assumption}\n" for assumption in assumptions)
             report += "\n"
-        
-        # Add performance metrics if available
-        if performance:
-            report += "### Performance Metrics\n\n"
-            
-            if performance.get('historical_cagr'):
-                report += f"- **Historical CAGR:** {performance['historical_cagr']:.2f}%\n"
-            if performance.get('projected_cagr_3y'):
-                report += f"- **Projected 3-Year CAGR:** {performance['projected_cagr_3y']:.2f}%\n"
-            if performance.get('roic'):
-                report += f"- **Return on Invested Capital (ROIC):** {performance['roic']:.2f}%\n"
-            if performance.get('roa'):
-                report += f"- **Return on Assets (ROA):** {performance['roa']:.2f}%\n"
-            if performance.get('efficiency_score'):
-                report += f"- **Efficiency Score:** {performance['efficiency_score']}/100\n"
-            
-            report += "\n"
-        
-        # Add industry comparison if available
-        if industry_comp:
-            report += "### Industry Position\n\n"
-            
-            position = industry_comp.get('competitive_position', 'N/A')
-            report += f"{company_name} holds a **{position}** position in its industry.\n\n"
-            
-            if industry_comp.get('outperforming_metrics'):
-                count = industry_comp['outperforming_metrics']
-                total = industry_comp.get('total_metrics', 4)
-                report += f"- Outperforming on {count}/{total} key metrics\n"
-            
-            report += "\n"
-        
-        # Add market conditions
-        market_conditions = predictions.get('market_conditions', {})
-        if market_conditions:
-            report += "### Market Conditions\n\n"
-            
-            phase = market_conditions.get('market_phase', 'N/A')
-            outlook = market_conditions.get('outlook', 'N/A')
-            
-            report += f"- **Current Phase:** {phase}\n"
-            report += f"- **Outlook:** {outlook}\n\n"
-        
-        # Add recommendations
-        recommendations = predictions.get('investment_recommendations', [])
-        if recommendations:
-            report += "## Investment Recommendations\n\n"
-            
-            if isinstance(recommendations, list):
-                for i, rec in enumerate(recommendations[:5], 1):
-                    if isinstance(rec, dict):
-                        rec_type = rec.get('type', 'General')
-                        category = rec.get('category', '')
-                        recommendation = rec.get('recommendation', '')
-                        impact = rec.get('impact', '')
-                        
-                        report += f"### {i}. {rec_type}\n\n"
-                        if category:
-                            report += f"**Category:** {category}\n\n"
-                        if recommendation:
-                            report += f"{recommendation}\n\n"
-                        if impact:
-                            report += f"**Expected Impact:** {impact}\n\n"
-                    else:
-                        report += f"{i}. {rec}\n"
-            
-            report += "\n"
-        
-        # Add conclusion
+
         report += """---
 
 ## Conclusion
 
-This automated analysis provides a comprehensive overview of the company's financial position and future prospects. The projections are based on ensemble machine learning models and statistical analysis of historical data.
+Use the supplied financial observations together with the forecasting assessment's warnings and assumptions. Scenario paths are not predictions, assigned probabilities, or investment advice.
 
-### Key Takeaways
-
-"""
-        
-        if growth_rate > 15:
-            report += "- Strong growth trajectory indicating robust business expansion\n"
-        elif growth_rate > 5:
-            report += "- Steady growth trajectory indicating stable business performance\n"
-        else:
-            report += "- Conservative growth trajectory suggesting market maturity\n"
-        
-        if risk_metrics and risk_metrics.get('risk_level', '').lower() == 'low':
-            report += "- Low risk profile provides favorable conditions for investment\n"
-        
-        if performance and performance.get('efficiency_score', 0) > 80:
-            report += "- High efficiency score demonstrates strong operational excellence\n"
-        
-        report += """
 ---
 
-**Disclaimer:** This report was automatically generated using machine learning algorithms. While our models are highly accurate, all investment decisions should be made in consultation with qualified financial advisors. Past performance does not guarantee future results.
+**Disclaimer:** This automated report is informational only. Review the source financial statements and consult qualified professionals before making financial decisions. Past performance does not guarantee future results.
 
-**Data Sources:** Company financial statements, market data, and proprietary ML models.
+**Data Sources:** Supplied company financial statements.
 
-**Methodology:** Ensemble ML (Linear Regression, Random Forest, Gradient Boosting), Monte Carlo Simulation (1,000 iterations), Statistical Analysis.
+**Methodology:** Evidence-gated forecasting with walk-forward validation against a naive baseline, or conditional scenario projection when the evidence threshold is not met.
 """
         
         return report
@@ -1102,48 +1026,19 @@ This automated analysis provides a comprehensive overview of the company's finan
                     if isinstance(ta_val, dict):
                         prompt += f"\n- Total Assets: {ta_val.get('current_year', 'N/A')}"
         
-        # Add prediction data
+        # Add the evidence-gated forecasting contract verbatim.
         prompt += f"""
 
-## ML Predictions:
-- Projected Growth Rate: {predictions.get('growth_rate', 'N/A')}%
-- Confidence Interval: {predictions.get('confidence_interval', {})}
+## Forecasting Assessment:
+```json
+{json.dumps(predictions, indent=2, default=str)}
+```
+
+If `analysis_mode` is `scenario_projection`, label every related chart as a
+conditional scenario visualization. Do not add probabilities, confidence
+intervals, or a single predicted growth rate. If it is `forecast`, chart only
+the supplied forecast values.
 """
-        
-        # Handle sales_forecast (could be list or dict)
-        if predictions.get('sales_forecast'):
-            sales_forecast = predictions['sales_forecast']
-            if isinstance(sales_forecast, list):
-                forecast_count = len(sales_forecast)
-            elif isinstance(sales_forecast, dict):
-                forecast_count = len(sales_forecast.get('forecast', []))
-            else:
-                forecast_count = 0
-            
-            if forecast_count > 0:
-                prompt += f"- Sales Forecast: {forecast_count} years available\n"
-        
-        # Handle scenarios (could be dict or nested dict)
-        scenarios_data = predictions.get('scenarios', predictions.get('scenario_analysis'))
-        if scenarios_data:
-            if isinstance(scenarios_data, dict):
-                if 'scenarios' in scenarios_data:
-                    scenario_count = len(scenarios_data['scenarios'])
-                else:
-                    scenario_count = len(scenarios_data)
-            elif isinstance(scenarios_data, list):
-                scenario_count = len(scenarios_data)
-            else:
-                scenario_count = 0
-            
-            if scenario_count > 0:
-                prompt += f"- Scenario Analysis: {scenario_count} scenarios (Best/Base/Worst case)\n"
-        
-        # Handle risk assessment
-        risk_data = predictions.get('risk_metrics', predictions.get('risk_assessment'))
-        if risk_data:
-            prompt += f"- Risk Level: {risk_data.get('risk_level', 'N/A')}\n"
-            prompt += f"- Financial Health Score: {risk_data.get('financial_health_score', 'N/A')}/100\n"
         
         prompt += """
 
@@ -1359,78 +1254,36 @@ IMPORTANT:
         if isinstance(financial_data, list):
             financial_data = financial_data[0] if financial_data else {}
         
-        # Chart 1: Revenue Growth - check different possible structures
-        sales_forecast_data = None
-        if 'sales_forecast' in predictions:
-            sales_forecast_data = predictions['sales_forecast']
-            # Handle both list and dict formats
-            if isinstance(sales_forecast_data, dict):
-                forecast_list = sales_forecast_data.get('forecast', [])
-            elif isinstance(sales_forecast_data, list):
-                forecast_list = sales_forecast_data
-            else:
-                forecast_list = []
-            
+        # Chart 1: validated revenue forecast, when one exists.
+        if predictions.get("analysis_mode") == "forecast":
+            forecast_list = predictions.get("forecast", [])
             if forecast_list:
-                forecast_list = forecast_list[:5]  # First 5 years
                 specs.append({
                     "chart_type": "bar",
-                    "title": f"{company_name} - Revenue Forecast",
+                    "title": f"{company_name} - Validated Revenue Forecast",
                     "data": {
-                        "labels": [str(f.get('year', '')) for f in forecast_list],
-                        "values": [f.get('predicted_revenue', f.get('projected_sales', 0)) for f in forecast_list]
+                        "labels": [str(point.get("period", "")) for point in forecast_list],
+                        "values": [point.get("value", 0) for point in forecast_list],
                     },
-                    "x_label": "Year",
-                    "y_label": "Revenue ($)",
-                    "insights": "Revenue growth projection based on ML models"
+                    "x_label": "Period",
+                    "y_label": "Revenue",
+                    "insights": "Forecast values from a method that beat the naive baseline in walk-forward validation",
                 })
-        
-        # Chart 2: Scenario Analysis
-        scenarios_data = predictions.get('scenarios', predictions.get('scenario_analysis', {}))
-        if scenarios_data:
-            # Handle dict format (scenario_name: {data})
-            if isinstance(scenarios_data, dict):
-                if 'scenarios' in scenarios_data:  # Nested structure
-                    scenario_list = scenarios_data['scenarios']
-                else:  # Direct format
-                    scenario_list = [
-                        {"scenario": k.replace('_', ' ').title(), "growth_rate": v.get('growth_rate', 0)}
-                        for k, v in scenarios_data.items()
-                    ]
-            elif isinstance(scenarios_data, list):
-                scenario_list = scenarios_data
-            else:
-                scenario_list = []
-            
+
+        # Chart 2: conditional scenario rates, never probability-weighted.
+        if predictions.get("analysis_mode") == "scenario_projection":
+            scenario_list = predictions.get("scenarios", [])
             if scenario_list:
                 specs.append({
                     "chart_type": "horizontal_bar",
-                    "title": "Growth Scenarios",
+                    "title": "Conditional Revenue Scenario Rates",
                     "data": {
-                        "labels": [s.get('scenario', '') for s in scenario_list],
-                        "values": [s.get('growth_rate', 0) for s in scenario_list]
+                        "labels": [str(s.get("name", "scenario")).title() for s in scenario_list],
+                        "values": [s.get("growth_rate", 0) for s in scenario_list],
                     },
                     "x_label": "Growth Rate (%)",
                     "y_label": "Scenario",
-                    "insights": "Best/Base/Worst case growth scenarios"
-                })
-        
-        # Chart 3: Risk Assessment
-        risk_data = predictions.get('risk_metrics', predictions.get('risk_assessment', {}))
-        if risk_data:
-            financial_health = risk_data.get('financial_health_score', 0)
-            if financial_health > 0:
-                specs.append({
-                    "chart_type": "pie",
-                    "title": "Financial Health Breakdown",
-                    "data": {
-                        "labels": ["Health Score", "Risk Factor"],
-                        "values": [
-                            financial_health,
-                            100 - financial_health
-                        ]
-                    },
-                    "insights": f"Overall financial health: {risk_data.get('risk_level', 'N/A')}"
+                    "insights": "Conditional paths derived from observed history; no probabilities are assigned",
                 })
         
         return specs

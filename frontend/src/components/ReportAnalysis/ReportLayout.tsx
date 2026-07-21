@@ -19,7 +19,7 @@ const ReportLayout: React.FC<ReportLayoutProps> = ({ children, report }) => {
   const tabs = [
     { id: 'overview', label: 'Overview', icon: FileText, path: `/report/${reportId}/overview` },
     { id: 'charts', label: 'Charts', icon: BarChart3, path: `/report/${reportId}/charts` },
-    { id: 'predictions', label: 'Predictions', icon: TrendingUp, path: `/report/${reportId}/predictions` },
+    { id: 'predictions', label: 'Forecasting', icon: TrendingUp, path: `/report/${reportId}/predictions` },
     { id: 'chat', label: 'Chatbot', icon: MessageSquare, path: `/report/${reportId}/chat` },
     { id: 'agent', label: 'AI Agent', icon: Sparkles, path: `/report/${reportId}/agent` },
     { id: 'email', label: 'Email & Leads', icon: Mail, path: `/report/${reportId}/email` }

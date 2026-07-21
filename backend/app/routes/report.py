@@ -1,5 +1,5 @@
 """
-Report generation routes - ML predictions, report generation, and email
+Report generation routes - forecasting, report generation, and email
 Complete API endpoints for the entire report workflow
 """
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,7 +16,7 @@ from app.models.report import Report
 from app.models.analysis import Analysis
 from app.routes.auth import oauth2_scheme
 from app.services import auth_service
-from app.services.ml_predictor_enhanced import ml_predictor_enhanced
+from app.services.honest_forecasting import honest_forecaster
 from app.services.report_generator import report_generator
 from app.services.email_service import email_service
 from app.services.artifact_service import (
@@ -72,7 +72,7 @@ class ReportGenerationRequest(BaseModel):
 
 
 # ============================================================================
-# ML PREDICTION ENDPOINTS
+# FORECASTING ENDPOINTS
 # ============================================================================
 
 @router.post("/predict/{report_id}")
@@ -82,21 +82,17 @@ async def generate_predictions(
     db: Session = Depends(get_db)
 ):
     """
-    Generate ML predictions for growth and sales
+    Generate revenue scenarios or an evidence-gated forecast.
     
-    Generates:
-    - Growth rate predictions
-    - Sales forecast (5 years)
-    - Scenario analysis (Best/Base/Worst)
-    - Risk assessment
-    - Performance metrics
-    - Industry comparison
+    Histories shorter than five annual or eight quarterly observations return
+    scenario projections. Longer histories compare naive, drift, and
+    exponential-smoothing methods with walk-forward validation.
     
     Args:
         report_id: ID of the report
         
     Returns:
-        Complete ML predictions dictionary
+        Scenario projection or validated forecast contract
     """
     # Authenticate user
     user = auth_service.get_current_user(db, token)
@@ -149,16 +145,11 @@ async def generate_predictions(
         print(f"  • Total Assets: {financial_data.get('total_assets', 'N/A')}")
         print(f"  • Key Metrics: {list(financial_data.get('key_metrics', {}).keys()) if financial_data.get('key_metrics') else 'N/A'}")
         
-        # Generate predictions using the correct method
-        print(f"\n🚀 Calling ML Predictor...")
-        predictions = ml_predictor_enhanced.predict_growth_and_sales(
-            financial_data,
-            report_id,
-            scenarios=True,
-            include_visualizations=True
-        )
+        # Generate data-derived scenarios or an evidence-gated forecast.
+        print("\nEvaluating revenue history...")
+        predictions = honest_forecaster.project(financial_data, report_id)
         
-        print(f"✅ Predictions result: success={predictions.get('success', False)}")
+        print(f"Projection result: success={predictions.get('success', False)}")
         if not predictions.get('success'):
             print(f"❌ Error: {predictions.get('error', 'Unknown error')}")
         print(f"{'='*80}\n")
@@ -188,7 +179,7 @@ async def generate_predictions(
         db.refresh(analysis)
         
         return {
-            "message": "Predictions generated successfully",
+            "message": "Projection analysis generated successfully",
             "report_id": report_id,
             "predictions": predictions
         }
@@ -212,10 +203,10 @@ async def get_predictions(
     db: Session = Depends(get_db)
 ):
     """
-    Get ML predictions for a report
+    Get the saved projection analysis for a report.
     
     Returns:
-        ML predictions dictionary or empty if not generated yet
+        Projection contract or empty if not generated yet
     """
     user = auth_service.get_current_user(db, token)
     if not user:

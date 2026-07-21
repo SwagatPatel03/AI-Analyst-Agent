@@ -10,6 +10,31 @@ import os
 from app.config import settings
 
 
+def _current_amount(value: Any) -> float:
+    if isinstance(value, dict):
+        for key in ("current", "current_year", "value", "amount"):
+            if key in value:
+                value = value[key]
+                break
+        else:
+            return 0.0
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _validated_forecast_growth(predictions: Dict[str, Any]) -> Optional[float]:
+    """Return a growth rate only from the evidence-gated forecast contract."""
+    if predictions.get("analysis_mode") != "forecast":
+        return None
+    forecast = predictions.get("forecast")
+    if not isinstance(forecast, list) or not forecast:
+        return None
+    growth_rate = forecast[0].get("growth_rate")
+    return float(growth_rate) if isinstance(growth_rate, (int, float)) else None
+
+
 class EmailService:
     """Service for sending emails via SendGrid with professional templates"""
     
@@ -176,14 +201,44 @@ class EmailService:
         """Generate HTML email template for report"""
         
         # Extract revenue (handle different formats)
-        revenue_current = financial_data.get('revenue', 0)
+        revenue_current = _current_amount(financial_data.get('revenue', 0))
         revenue_previous = 0
         if 'revenue_history' in financial_data and financial_data['revenue_history']:
-            revenue_previous = financial_data['revenue_history'][0] if len(financial_data['revenue_history']) > 0 else 0
-        
-        # Extract growth predictions
-        growth_rate = predictions.get('growth_rate', 0)
-        confidence_interval = predictions.get('confidence_interval', {})
+            revenue_previous = _current_amount(financial_data['revenue_history'][0])
+
+        analysis_mode = predictions.get("analysis_mode")
+        if analysis_mode == "scenario_projection":
+            scenario_items = []
+            for scenario in predictions.get("scenarios", []):
+                name = str(scenario.get("name", "scenario")).title()
+                rate = scenario.get("growth_rate")
+                rate_text = f"{rate:.2f}% per period" if isinstance(rate, (int, float)) else "rate unavailable"
+                points = ", ".join(
+                    f"{point.get('period', 'Next period')}: {_current_amount(point.get('value')):,.2f}"
+                    for point in scenario.get("projections", [])
+                )
+                scenario_items.append(f"<li><strong>{name}</strong> ({rate_text}): {points}</li>")
+            forecasting_html = f"""
+                <h3>Revenue Scenario Projection</h3>
+                <p>The available evidence does not support labeling these paths as a forecast. They are conditional illustrations with no assigned probabilities.</p>
+                <ul>{''.join(scenario_items)}</ul>
+            """
+        elif analysis_mode == "forecast":
+            forecast_items = []
+            for point in predictions.get("forecast", []):
+                growth = point.get("growth_rate")
+                growth_text = f", {growth:.2f}% period growth" if isinstance(growth, (int, float)) else ""
+                forecast_items.append(
+                    f"<li><strong>{point.get('period', 'Next period')}</strong>: "
+                    f"{_current_amount(point.get('value')):,.2f}{growth_text}</li>"
+                )
+            forecasting_html = f"""
+                <h3>Validated Revenue Forecast</h3>
+                <p>The selected method beat the naive baseline in walk-forward validation.</p>
+                <ul>{''.join(forecast_items)}</ul>
+            """
+        else:
+            forecasting_html = "<h3>Forecasting Assessment</h3><p>No forecasting assessment is available.</p>"
         
         # Extract recommendations
         recommendations = predictions.get('recommendations', [])
@@ -270,9 +325,7 @@ class EmailService:
             </div>
             
             <div class="highlight">
-                <h3>Growth Prediction</h3>
-                <p><strong>Predicted Growth Rate:</strong> {growth_rate:.2f}%</p>
-                <p><strong>Confidence Interval:</strong> {confidence_interval.get('lower', 0):.2f}% to {confidence_interval.get('upper', 0):.2f}%</p>
+                {forecasting_html}
             </div>
             
             <h3>Key Recommendations</h3>
@@ -435,19 +488,20 @@ class EmailService:
         
         # Extract metrics (handle different formats)
         metrics = financial_data.get('key_metrics', {})
-        growth_rate = predictions.get('growth_rate', 0)
+        growth_rate = _validated_forecast_growth(predictions)
+        is_scenario_projection = predictions.get("analysis_mode") == "scenario_projection"
         
         # Calculate investment score (0-100)
         score = 50  # Base score
         
         # Growth impact
-        if growth_rate > 15:
+        if growth_rate is not None and growth_rate > 15:
             score += 20
-        elif growth_rate > 10:
+        elif growth_rate is not None and growth_rate > 10:
             score += 15
-        elif growth_rate > 5:
+        elif growth_rate is not None and growth_rate > 5:
             score += 10
-        elif growth_rate < 0:
+        elif growth_rate is not None and growth_rate < 0:
             score -= 15
         
         # ROE impact
@@ -471,8 +525,8 @@ class EmailService:
         
         # Identify strengths
         strengths = []
-        if growth_rate > 10:
-            strengths.append(f"Strong growth trajectory: {growth_rate:.1f}% predicted")
+        if growth_rate is not None and growth_rate > 10:
+            strengths.append(f"Validated forecast indicates {growth_rate:.1f}% next-period growth")
         if roe and roe > 15:
             strengths.append(f"Excellent ROE: {roe:.1f}%")
         if debt_ratio and debt_ratio < 0.5:
@@ -480,8 +534,12 @@ class EmailService:
         
         # Identify risks
         risks = []
-        if growth_rate < 0:
-            risks.append("Negative growth predicted")
+        if growth_rate is not None and growth_rate < 0:
+            risks.append("Validated forecast indicates negative next-period growth")
+        if is_scenario_projection:
+            risks.append(
+                "Revenue outlook is scenario-only; no single forecast or probability is supported."
+            )
         if roe and roe < 5:
             risks.append("Low return on equity")
         if debt_ratio and debt_ratio > 1.5:

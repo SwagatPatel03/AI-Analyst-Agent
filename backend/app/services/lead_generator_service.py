@@ -194,17 +194,39 @@ class LeadGeneratorService:
             if "shareholders_equity" in extracted_data:
                 parts.append(f"Shareholders Equity: ${extracted_data['shareholders_equity']:,.0f}")
         
-        # Predictions
+        # Forecasting assessment
         if predictions:
-            parts.append(f"\n[ML Predictions]")
-            if "growth_rate" in predictions:
-                parts.append(f"Predicted Growth Rate: {predictions['growth_rate'].get('predicted', 0):.1f}%")
-            if "investment_score" in predictions:
-                parts.append(f"Investment Score: {predictions.get('investment_score', 0)}/100")
-            if "risk_metrics" in predictions:
-                risk = predictions["risk_metrics"]
-                parts.append(f"Volatility: {risk.get('volatility', 0):.1f}%")
-                parts.append(f"Risk Rating: {risk.get('risk_rating', 'Unknown')}")
+            parts.append("\n[Forecasting Assessment]")
+            analysis_mode = predictions.get("analysis_mode")
+            parts.append(f"Mode: {analysis_mode or 'unavailable'}")
+            parts.append(
+                f"Evidence: {predictions.get('data_points', 0)} "
+                f"{predictions.get('data_frequency', 'unknown')} periods"
+            )
+            if analysis_mode == "scenario_projection":
+                parts.append(
+                    "These are conditional scenario paths, not a forecast, and have no assigned probabilities."
+                )
+                for scenario in predictions.get("scenarios", []):
+                    name = str(scenario.get("name", "scenario")).title()
+                    rate = scenario.get("growth_rate")
+                    rate_text = f"{rate:.2f}% per period" if isinstance(rate, (int, float)) else "rate unavailable"
+                    path = ", ".join(
+                        f"{point.get('period', 'Next period')}: {point.get('value', 'N/A')}"
+                        for point in scenario.get("projections", [])
+                    )
+                    parts.append(f"{name} path ({rate_text}): {path}")
+            elif analysis_mode == "forecast":
+                parts.append(
+                    f"Selected method: {predictions.get('selected_model', 'validated method')}"
+                )
+                for point in predictions.get("forecast", []):
+                    parts.append(
+                        f"Forecast {point.get('period', 'Next period')}: "
+                        f"{point.get('value', 'N/A')}"
+                    )
+            for warning in predictions.get("warnings", []):
+                parts.append(f"Warning: {warning}")
         
         # Segments
         if "segments" in extracted_data:
@@ -483,7 +505,7 @@ Return JSON only with investment analysis.
     <div class="footer">
         <p>
             <b>Generated automatically by AI Analyst Agent</b><br>
-            This analysis is based on financial data and ML predictions. 
+            This analysis is based on supplied financial data and the evidence-gated forecasting assessment.
             Not financial advice. Please conduct your own due diligence.
         </p>
     </div>

@@ -166,47 +166,6 @@ async def generate_visualizations(
     return analysis
 
 
-@router.post("/predict/{analysis_id}", response_model=AnalysisResponse)
-async def predict_growth(
-    analysis_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    token: str = Depends(oauth2_scheme)
-):
-    """
-    Generate ML predictions for growth/sales
-    """
-    # Authenticate user
-    current_user = auth_service.get_current_user(db, token)
-    if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication"
-        )
-    
-    analysis = db.query(Analysis).filter(
-        Analysis.id == analysis_id,
-        Analysis.user_id == current_user.id
-    ).first()
-    
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    
-    if not analysis.extracted_data:
-        raise HTTPException(status_code=400, detail="No extracted data available")
-    
-    # Add background task for enhanced prediction
-    from app.services.ml_predictor_enhanced import predict_metrics
-    background_tasks.add_task(
-        predict_metrics,
-        analysis.extracted_data,
-        analysis.id,
-        db
-    )
-    
-    return analysis
-
-
 @router.get("/{analysis_id}", response_model=AnalysisResponse)
 async def get_analysis(
     analysis_id: int,
