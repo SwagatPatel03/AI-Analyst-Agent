@@ -54,6 +54,7 @@ jobs:
           echo "cloudfront_prefix_list_id=$prefix_list_id" >> "$GITHUB_OUTPUT"
 
       - name: Deploy AWS foundation
+        id: foundation
         run: |
           aws cloudformation deploy \
             --stack-name "${{ inputs.environment_name }}" \
@@ -67,6 +68,14 @@ jobs:
               PublicSubnetId="${{ inputs.public_subnet_id }}" \
               ApiIngressCidr="${{ inputs.api_ingress_cidr }}" \
               CloudFrontOriginPrefixListId="${{ steps.network.outputs.cloudfront_prefix_list_id }}"
+
+      - name: Show CloudFormation events after deployment failure
+        if: ${{ failure() && steps.foundation.outcome == 'failure' }}
+        run: |
+          aws cloudformation describe-stack-events \
+            --stack-name "${{ inputs.environment_name }}" \
+            --query 'StackEvents[0:30].[Timestamp,LogicalResourceId,ResourceType,ResourceStatus,ResourceStatusReason]' \
+            --output table || true
 
       - name: Read stack outputs
         id: stack
