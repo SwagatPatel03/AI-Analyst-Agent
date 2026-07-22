@@ -1,20 +1,17 @@
-"""
-Google Gemini AI client for comprehensive financial data extraction
-"""
-import google.generativeai as genai
-from app.config import settings
+"""Financial extraction and reporting backed by NVIDIA NIM."""
+from app.utils.nim_client import NIMClient
+from app.services.financial_calculations import enrich_with_deterministic_metrics
 from typing import Optional, Dict, Any, List
 import json
 import re
 
 
-class GeminiClient:
-    """Client for Google Gemini API with advanced financial extraction"""
+class NIMFinancialClient:
+    """Compatibility name for the NVIDIA NIM financial-analysis client."""
     
     def __init__(self):
-        genai.configure(api_key=settings.GEMINI_API_KEY)
-        # Use gemini-2.0-flash for better performance
-        self.model = genai.GenerativeModel('gemini-2.0-flash')
+        self.nim_client = NIMClient()
+        self.model = self.nim_client.generation_model
     
     def chunk_text(self, text: str, max_chunk_size: int = 40000) -> List[str]:
         """Split text into chunks for processing"""
@@ -143,7 +140,9 @@ CRITICAL RULES:
 ✓ Report amounts in MILLIONS (e.g., $245 billion = 245000)
 ✓ Include BOTH current and previous year data where available
 ✓ Use null if value not found (DO NOT guess or make up data)
-✓ Calculate year-over-year growth rates where possible
+✓ Never calculate growth, margins, profit, returns, ratios, scores, or rankings
+✓ Extract raw reported observations only; use null for derived values
+✓ Python calculates every derived metric after extraction
 ✓ Use proper data types: numbers for values, strings for text, arrays for lists
 
 RESPONSE FORMAT - Return ONLY valid JSON (no markdown, no explanations):
@@ -200,7 +199,7 @@ ADDITIONAL TEXT:
     def extract_financial_data(self, text_content: str, company_name: str) -> Dict[str, Any]:
         """Extract comprehensive financial data using multi-pass approach"""
         
-        print(f"📊 Starting Gemini AI extraction for {company_name}...")
+        print(f"📊 Starting NVIDIA NIM extraction for {company_name}...")
         print(f"📄 Document length: {len(text_content):,} characters")
         
         # Chunk the text
@@ -307,72 +306,10 @@ ADDITIONAL TEXT:
         return result
     
     def _calculate_derived_metrics(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Calculate additional financial metrics"""
-        try:
-            fs = data.get('financial_statements', {})
-            income = fs.get('income_statement', {}).get('current_year', {})
-            balance = fs.get('balance_sheet', {}).get('current_year', {})
-            cash_flow = fs.get('cash_flow', {}).get('current_year', {})
-            
-            if 'financial_ratios' not in data:
-                data['financial_ratios'] = {}
-            
-            ratios = data['financial_ratios']
-            
-            # Profitability ratios
-            revenue = income.get('revenue')
-            net_income = income.get('net_income')
-            gross_profit = income.get('gross_profit')
-            operating_income = income.get('operating_income')
-            
-            if revenue and revenue > 0:
-                if not ratios.get('gross_margin') and gross_profit:
-                    ratios['gross_margin'] = round((gross_profit / revenue) * 100, 2)
-                if not ratios.get('operating_margin') and operating_income:
-                    ratios['operating_margin'] = round((operating_income / revenue) * 100, 2)
-                if not ratios.get('net_profit_margin') and net_income:
-                    ratios['net_profit_margin'] = round((net_income / revenue) * 100, 2)
-            
-            # Return ratios
-            total_assets = balance.get('total_assets')
-            shareholders_equity = balance.get('total_shareholders_equity')
-            
-            if shareholders_equity and shareholders_equity > 0 and net_income:
-                if not ratios.get('roe'):
-                    ratios['roe'] = round((net_income / shareholders_equity) * 100, 2)
-            
-            if total_assets and total_assets > 0 and net_income:
-                if not ratios.get('roa'):
-                    ratios['roa'] = round((net_income / total_assets) * 100, 2)
-            
-            # Leverage ratios
-            total_liabilities = balance.get('total_liabilities')
-            
-            if shareholders_equity and shareholders_equity > 0 and total_liabilities:
-                if not ratios.get('debt_to_equity'):
-                    ratios['debt_to_equity'] = round(total_liabilities / shareholders_equity, 2)
-            
-            # Liquidity ratios
-            current_assets = balance.get('total_current_assets')
-            current_liabilities = balance.get('total_current_liabilities')
-            
-            if current_liabilities and current_liabilities > 0:
-                if current_assets and not ratios.get('current_ratio'):
-                    ratios['current_ratio'] = round(current_assets / current_liabilities, 2)
-            
-            # Free cash flow
-            operating_cf = cash_flow.get('net_cash_from_operating_activities')
-            capex = cash_flow.get('capital_expenditures')
-            
-            if operating_cf and capex and not cash_flow.get('free_cash_flow'):
-                cash_flow['free_cash_flow'] = operating_cf - abs(capex)
-            
-            print("✅ Calculated derived metrics")
-            
-        except Exception as e:
-            print(f"⚠️  Warning: Error calculating metrics: {str(e)}")
-        
-        return data
+        """Calculate all supported derived metrics in deterministic Python."""
+        calculated = enrich_with_deterministic_metrics(data)
+        print("✅ Calculated derived metrics in Python")
+        return calculated
     
     def extract_ml_ready_data(self, text_content: str, company_name: str) -> Dict[str, Any]:
         """
@@ -419,15 +356,13 @@ Extract the following in EXACT JSON format:
   "total_assets": <total assets as number>,
   "total_liabilities": <total liabilities as number>,
   "shareholders_equity": <shareholders equity as number>,
+  "cost_of_revenue": <current year cost of revenue as number>,
+  "gross_profit": <reported current year gross profit as number>,
+  "total_operating_expenses": <current year operating expenses as number>,
+  "operating_income": <reported current year operating income as number>,
   "key_metrics": {{
     "eps": <earnings per share as number>,
-    "pe_ratio": <price to earnings ratio as number>,
-    "roe": <return on equity % as number>,
-    "debt_to_equity": <debt to equity ratio as number>,
-    "current_ratio": <current ratio as number>,
-    "profit_margin": <profit margin % as number>,
-    "operating_margin": <operating margin % as number>,
-    "quick_ratio": <quick ratio as number>
+    "pe_ratio": <explicitly reported price to earnings ratio or null>
   }}
 }}
 
@@ -436,7 +371,8 @@ INSTRUCTIONS:
 2. Convert all percentages to decimal numbers (e.g., 15.5 not 15.5%)
 3. revenue_history and net_income_history MUST have at least 2 years of data [previous_year, current_year]
 4. If a metric is not found, use null (not 0)
-5. Return ONLY the JSON object, no explanations
+5. Do not calculate growth, profit, margins, returns, ratios, scores, or rankings
+6. Return ONLY the JSON object, no explanations
 
 ANNUAL REPORT TEXT:
 {text_content[:50000]}
@@ -451,7 +387,9 @@ ANNUAL REPORT TEXT:
                 }
             )
             
-            ml_data = self._parse_json_response(response.text)
+            ml_data = enrich_with_deterministic_metrics(
+                self._parse_json_response(response.text)
+            )
             
             # Validate required fields
             required_fields = ['company_name', 'revenue', 'revenue_history', 'net_income', 'net_income_history']
@@ -523,7 +461,7 @@ ANNUAL REPORT TEXT:
             return response.text
         
         except Exception as e:
-            raise Exception(f"Gemini API error: {str(e)}")
+            raise Exception(f"NVIDIA NIM API error: {str(e)}")
     
     def generate_report(
         self,
@@ -545,9 +483,11 @@ ANNUAL REPORT TEXT:
             Generated report as markdown
         
         Raises:
-            Exception: If Gemini API is not configured or generation fails
+            Exception: If NVIDIA NIM is not configured or generation fails
         """
         
+        financial_data = enrich_with_deterministic_metrics(financial_data)
+
         # Build comprehensive prompt
         prompt = self._build_report_prompt(
             company_name,
@@ -563,11 +503,11 @@ ANNUAL REPORT TEXT:
         
         for attempt in range(max_retries):
             try:
-                # Generate content with Gemini
+                # Generate content with NVIDIA NIM.
                 response = self.model.generate_content(prompt)
                 
                 if not response or not response.text:
-                    raise Exception("Empty response from Gemini API")
+                    raise Exception("Empty response from NVIDIA NIM")
                 
                 return response.text
             
@@ -580,12 +520,12 @@ ANNUAL REPORT TEXT:
                 
                 if is_retryable and attempt < max_retries - 1:
                     delay = base_delay * (2 ** attempt)  # Exponential backoff
-                    print(f"  ⚠️  Gemini API busy (attempt {attempt + 1}/{max_retries}), retrying in {delay}s...")
+                    print(f"  ⚠️  NVIDIA NIM busy (attempt {attempt + 1}/{max_retries}), retrying in {delay}s...")
                     time.sleep(delay)
                     continue
                 
                 # If not retryable or final attempt, generate fallback report
-                print(f"  ⚠️  Gemini API unavailable: {error_msg}")
+                print(f"  ⚠️  NVIDIA NIM unavailable: {error_msg}")
                 print(f"  🔄 Generating fallback report with available data...")
                 return self._generate_fallback_report(company_name, financial_data, predictions)
         
@@ -605,6 +545,8 @@ ANNUAL REPORT TEXT:
         Supports both basic and enhanced predictions
         """
         
+        financial_data = enrich_with_deterministic_metrics(financial_data)
+
         # Extract financial data
         revenue = financial_data.get('revenue', {})
         net_income = financial_data.get('net_income', {})
@@ -621,7 +563,13 @@ ANNUAL REPORT TEXT:
         
         # Build improved, data-driven prompt
         prompt = f"""
-You are an expert financial analyst. Using the following structured JSON data for {company_name}, generate a comprehensive, professional financial analysis report. Use actual numbers and facts from the data. Do NOT use generic templates or boilerplate. If a field is missing, skip it.
+You are an expert financial analyst. Explain the following structured JSON data for {company_name} in a comprehensive, professional financial analysis report. Use actual numbers and facts from the data. Do NOT use generic templates or boilerplate. If a field is missing, skip it.
+
+ARITHMETIC BOUNDARY: `deterministic_calculations`, lead scores, ranks, forecast
+inputs, validation metrics, and confidence-gate decisions were calculated by
+Python and are authoritative. Only explain or restate those supplied results.
+Never calculate, recompute, estimate, rank, or correct any number. Never invent
+a derived metric when it is absent.
 
 ## JSON Data (for reference):
 ```
@@ -784,7 +732,7 @@ Generate the report now:
         predictions: Dict[str, Any]
     ) -> str:
         """
-        Generate an evidence-aware report when Gemini API is unavailable.
+        Generate an evidence-aware report when NVIDIA NIM is unavailable.
         """
         from datetime import datetime
 
@@ -811,7 +759,7 @@ Generate the report now:
         report = f"""# Financial Analysis Report: {company_name}
 
 **Generated:** {datetime.now().strftime('%B %d, %Y')}  
-**Status:** Automated Report (Gemini AI unavailable)
+**Status:** Automated Report (NVIDIA NIM unavailable)
 
 ---
 
@@ -899,7 +847,7 @@ Use the supplied financial observations together with the forecasting assessment
         report_id: int
     ) -> List[str]:
         """
-        Generate intelligent visualizations using Gemini AI
+        Generate intelligent visualizations using NVIDIA NIM
         
         Args:
             financial_data: Complete financial data dictionary
@@ -919,13 +867,13 @@ Use the supplied financial observations together with the forecasting assessment
         from pathlib import Path
         
         try:
-            print(f"  🎨 Asking Gemini AI for visualization suggestions...")
+            print(f"  🎨 Asking NVIDIA NIM for visualization suggestions...")
             
-            # Build the prompt for Gemini
+            # Build the prompt for NVIDIA NIM.
             viz_prompt = self._build_visualization_prompt(financial_data, predictions, company_name)
             
             try:
-                # Ask Gemini for visualization suggestions
+                # Ask NVIDIA NIM for visualization suggestions.
                 response = self.model.generate_content(
                     viz_prompt,
                     generation_config={
@@ -936,10 +884,10 @@ Use the supplied financial observations together with the forecasting assessment
                 
                 # Parse the response to get chart specifications
                 chart_specs = self._parse_visualization_response(response.text)
-                print(f"  ✅ Gemini suggested {len(chart_specs)} visualizations")
+                print(f"  ✅ NVIDIA NIM suggested {len(chart_specs)} visualizations")
                 
             except Exception as e:
-                print(f"  ⚠️  Gemini visualization request failed: {str(e)}")
+                print(f"  ⚠️  NVIDIA NIM visualization request failed: {str(e)}")
                 print(f"  📊 Using fallback visualizations...")
                 chart_specs = self._generate_fallback_chart_specs(financial_data, predictions, company_name)
         except Exception as e:
@@ -977,7 +925,7 @@ Use the supplied financial observations together with the forecasting assessment
         predictions: Dict[str, Any],
         company_name: str
     ) -> str:
-        """Build a comprehensive prompt for Gemini to suggest visualizations"""
+        """Build a comprehensive prompt for NVIDIA NIM to suggest visualizations."""
         
         prompt = f"""You are a data visualization expert analyzing financial data for {company_name}.
 
@@ -1081,7 +1029,7 @@ IMPORTANT:
         return prompt
     
     def _parse_visualization_response(self, response_text: str) -> List[Dict[str, Any]]:
-        """Parse Gemini's visualization suggestions from JSON response"""
+        """Parse NVIDIA NIM visualization suggestions from JSON response."""
         
         try:
             # Remove markdown code blocks if present
@@ -1101,7 +1049,7 @@ IMPORTANT:
             return chart_specs
             
         except Exception as e:
-            print(f"  ⚠️  Failed to parse Gemini response: {str(e)}")
+            print(f"  ⚠️  Failed to parse NVIDIA NIM response: {str(e)}")
             return []
     
     def _generate_chart(
@@ -1246,7 +1194,7 @@ IMPORTANT:
         predictions: Dict[str, Any],
         company_name: str
     ) -> List[Dict[str, Any]]:
-        """Generate basic fallback chart specifications if Gemini fails"""
+        """Generate basic fallback chart specifications if NVIDIA NIM fails."""
         
         specs = []
         
@@ -1289,5 +1237,7 @@ IMPORTANT:
         return specs
 
 
-# Singleton instance for easy import
-gemini_client = GeminiClient()
+# Compatibility aliases keep older imports stable during rollout.
+GeminiClient = NIMFinancialClient
+nim_financial_client = NIMFinancialClient()
+gemini_client = nim_financial_client

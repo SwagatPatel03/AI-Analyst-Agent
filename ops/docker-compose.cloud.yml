@@ -1,0 +1,104 @@
+name: finalyst-cloud
+
+x-cloud-logging: &cloud-logging
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION}
+    awslogs-create-group: "false"
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-backend: &backend
+  image: ${ECR_IMAGE}
+  restart: always
+  env_file:
+    - path: .env.cloud
+      required: false
+  environment: &backend-environment
+    API_PREFIX: /api
+    DATABASE_URL: postgresql://finalyst:${POSTGRES_PASSWORD}@postgres:5432/finalyst
+    ARTIFACT_STORE: s3
+    AWS_S3_BUCKET: ${ARTIFACT_BUCKET}
+    AWS_S3_REGION: ${AWS_REGION}
+    AWS_SQS_QUEUE_URL: ${SQS_QUEUE_URL}
+    NIM_API_KEY: ${NIM_API_KEY}
+    NIM_BASE_URL: ${NIM_BASE_URL:-https://integrate.api.nvidia.com/v1}
+    NIM_MODEL: ${NIM_MODEL:-nvidia/nemotron-3-super-120b-a12b}
+    NIM_FALLBACK_MODEL: ${NIM_FALLBACK_MODEL:-nvidia/nemotron-3-nano-30b-a3b}
+    NIM_REQUEST_TIMEOUT_SECONDS: ${NIM_REQUEST_TIMEOUT_SECONDS:-60}
+    NIM_FINANCIAL_TEMPERATURE: ${NIM_FINANCIAL_TEMPERATURE:-0.1}
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *backend
+    command:
+      - /bin/sh
+      - -c
+      - alembic upgrade head && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/ready')
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+    logging:
+      <<: *cloud-logging
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: ${API_LOG_GROUP}
+        awslogs-stream: api
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.workers.report_worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    logging:
+      <<: *cloud-logging
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: ${WORKER_LOG_GROUP}
+        awslogs-stream: worker
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
+
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: finalyst
+      POSTGRES_USER: finalyst
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finalyst -d finalyst"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging:
+      <<: *cloud-logging
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: ${API_LOG_GROUP}
+        awslogs-stream: postgresql
+        awslogs-create-group: "false"
+        mode: non-blocking
+        max-buffer-size: 4m
+
+volumes:
+  postgres-data:

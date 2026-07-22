@@ -11,11 +11,19 @@ tests/
 !backend/tests/test_async_jobs.py
 !backend/tests/test_analytical_tools.py
 !backend/tests/test_forecasting_consumers.py
+!backend/tests/test_financial_calculations.py
 !backend/tests/test_honest_forecasting.py
 !backend/tests/test_upload_filename.py
+!backend/tests/test_cloud_foundation_e2e.py
+!backend/tests/test_health_observability.py
+!backend/tests/test_nim_client.py
 # Ignore all markdown files except README.md and docs/README.md
 *.md
 !README.md
+!ops/benchmarks/NIM_MODEL_BENCHMARK.md
+
+# Keep reproducible benchmark tooling and the human-readable summary, not raw runs.
+ops/benchmarks/results/*.json
 !docs/README.md
 # Python
 __pycache__/

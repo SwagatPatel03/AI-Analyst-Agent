@@ -1,0 +1,168 @@
+name: Deploy cloud
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment_name:
+        description: Lowercase CloudFormation environment name
+        required: true
+        default: finalyst-production
+      aws_region:
+        description: AWS region for EC2, S3, SQS, ECR, and logs
+        required: true
+        default: ap-south-1
+      vpc_id:
+        description: Existing VPC ID
+        required: true
+      public_subnet_id:
+        description: Existing public subnet ID with internet routing
+        required: true
+      api_ingress_cidr:
+        description: Optional direct API ingress CIDR; keep loopback to disable public direct access
+        required: true
+        default: 127.0.0.1/32
+
+concurrency:
+  group: deploy-${{ inputs.environment_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: Provision and deploy
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configure short-lived AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Discover CloudFront origin prefix list
+        id: network
+        run: |
+          prefix_list_id="$(aws ec2 describe-managed-prefix-lists \
+            --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing \
+            --query 'PrefixLists[0].PrefixListId' --output text)"
+          test "$prefix_list_id" != "None"
+          echo "cloudfront_prefix_list_id=$prefix_list_id" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy AWS foundation
+        run: |
+          aws cloudformation deploy \
+            --stack-name "${{ inputs.environment_name }}" \
+            --template-file ops/infra/cloud-ready-foundation.yaml \
+            --role-arn "${{ secrets.AWS_CLOUDFORMATION_ROLE_ARN }}" \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              EnvironmentName="${{ inputs.environment_name }}" \
+              VpcId="${{ inputs.vpc_id }}" \
+              PublicSubnetId="${{ inputs.public_subnet_id }}" \
+              ApiIngressCidr="${{ inputs.api_ingress_cidr }}" \
+              CloudFrontOriginPrefixListId="${{ steps.network.outputs.cloudfront_prefix_list_id }}"
+
+      - name: Read stack outputs
+        id: stack
+        run: |
+          output() {
+            aws cloudformation describe-stacks \
+              --stack-name "${{ inputs.environment_name }}" \
+              --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" \
+              --output text
+          }
+          echo "artifact_bucket=$(output ArtifactBucketName)" >> "$GITHUB_OUTPUT"
+          echo "frontend_bucket=$(output FrontendBucketName)" >> "$GITHUB_OUTPUT"
+          echo "frontend_url=$(output FrontendUrl)" >> "$GITHUB_OUTPUT"
+          echo "distribution_id=$(output FrontendDistributionId)" >> "$GITHUB_OUTPUT"
+          echo "api_url=$(output ApiUrl)" >> "$GITHUB_OUTPUT"
+          echo "instance_id=$(output InstanceId)" >> "$GITHUB_OUTPUT"
+          echo "queue_url=$(output QueueUrl)" >> "$GITHUB_OUTPUT"
+          echo "repository_uri=$(output BackendRepositoryUri)" >> "$GITHUB_OUTPUT"
+          echo "api_log_group=$(output ApiLogGroupName)" >> "$GITHUB_OUTPUT"
+          echo "worker_log_group=$(output WorkerLogGroupName)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend image
+        env:
+          IMAGE: ${{ steps.stack.outputs.repository_uri }}:${{ github.sha }}
+        run: |
+          docker build --tag "$IMAGE" backend
+          docker push "$IMAGE"
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend against CloudFront API
+        working-directory: frontend
+        env:
+          VITE_API_URL: ${{ steps.stack.outputs.api_url }}
+          VITE_API_BASE_URL: ${{ steps.stack.outputs.api_url }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Publish frontend and deployment assets
+        run: |
+          aws s3 sync frontend/dist "s3://${{ steps.stack.outputs.frontend_bucket }}" --delete
+          aws s3 cp ops/docker-compose.cloud.yml \
+            "s3://${{ steps.stack.outputs.artifact_bucket }}/deployments/${{ github.sha }}/docker-compose.cloud.yml"
+          aws s3 cp ops/deploy-ec2.sh \
+            "s3://${{ steps.stack.outputs.artifact_bucket }}/deployments/${{ github.sha }}/deploy-ec2.sh"
+
+      - name: Store encrypted runtime configuration
+        env:
+          NIM_API_KEY: ${{ secrets.NIM_API_KEY }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          SECRET_KEY: ${{ secrets.APPLICATION_SECRET_KEY }}
+        run: |
+          test -n "$NIM_API_KEY"
+          test -n "$POSTGRES_PASSWORD"
+          test -n "$SECRET_KEY"
+          runtime_path="/${{ inputs.environment_name }}/runtime"
+          aws ssm put-parameter --name "$runtime_path/NIM_API_KEY" --type SecureString --overwrite --value "$NIM_API_KEY"
+          aws ssm put-parameter --name "$runtime_path/POSTGRES_PASSWORD" --type SecureString --overwrite --value "$POSTGRES_PASSWORD"
+          aws ssm put-parameter --name "$runtime_path/SECRET_KEY" --type SecureString --overwrite --value "$SECRET_KEY"
+
+      - name: Roll out API and worker through Systems Manager
+        id: rollout
+        env:
+          INSTANCE_ID: ${{ steps.stack.outputs.instance_id }}
+          ARTIFACT_BUCKET: ${{ steps.stack.outputs.artifact_bucket }}
+          QUEUE_URL: ${{ steps.stack.outputs.queue_url }}
+          REPOSITORY_URI: ${{ steps.stack.outputs.repository_uri }}
+          API_LOG_GROUP: ${{ steps.stack.outputs.api_log_group }}
+          WORKER_LOG_GROUP: ${{ steps.stack.outputs.worker_log_group }}
+          FRONTEND_URL: ${{ steps.stack.outputs.frontend_url }}
+        run: |
+          script_uri="s3://${ARTIFACT_BUCKET}/deployments/${{ github.sha }}/deploy-ec2.sh"
+          compose_uri="s3://${ARTIFACT_BUCKET}/deployments/${{ github.sha }}/docker-compose.cloud.yml"
+          command="aws s3 cp '$script_uri' /opt/finalyst/deploy-ec2.sh --region '${{ inputs.aws_region }}' && chmod +x /opt/finalyst/deploy-ec2.sh && /opt/finalyst/deploy-ec2.sh '${{ inputs.aws_region }}' '${{ inputs.environment_name }}' '${REPOSITORY_URI}:${{ github.sha }}' '$ARTIFACT_BUCKET' '$QUEUE_URL' '$API_LOG_GROUP' '$WORKER_LOG_GROUP' '$FRONTEND_URL' '$compose_uri'"
+          parameters="$(jq -cn --arg command "$command" '{commands:[$command]}')"
+          command_id="$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --parameters "$parameters" \
+            --query 'Command.CommandId' --output text)"
+          echo "command_id=$command_id" >> "$GITHUB_OUTPUT"
+          if ! aws ssm wait command-executed --command-id "$command_id" --instance-id "$INSTANCE_ID"; then
+            aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query '{Status:Status,Output:StandardOutputContent,Errors:StandardErrorContent}'
+            exit 1
+          fi
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query '{Status:Status,Output:StandardOutputContent,Errors:StandardErrorContent}'
+
+      - name: Invalidate CloudFront cache
+        run: aws cloudfront create-invalidation --distribution-id "${{ steps.stack.outputs.distribution_id }}" --paths '/*'

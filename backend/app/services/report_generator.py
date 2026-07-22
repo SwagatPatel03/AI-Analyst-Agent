@@ -272,9 +272,9 @@ class ReportGenerator:
         
         return "".join(parts)
     
-    # NEW: Gemini-powered report generation methods
+    # NVIDIA NIM-powered report generation methods.
     
-    def generate_gemini_report(
+    def generate_nim_report(
         self,
         company_name: str,
         financial_data: Dict[str, Any],
@@ -285,7 +285,7 @@ class ReportGenerator:
         output_dir: str = "outputs/reports",
     ) -> Dict[str, str]:
         """
-        Generate AI-powered comprehensive report using Gemini
+        Generate AI-powered comprehensive report using NVIDIA NIM.
         
         Args:
             company_name: Company name
@@ -297,14 +297,14 @@ class ReportGenerator:
         
         Returns dict with paths to markdown, html, pdf files
         """
-        from app.utils.gemini_client import gemini_client
+        from app.utils.gemini_client import nim_financial_client
         import markdown as md
         
         print(f"📊 Generating report for {company_name}...")
         
-        # Generate report content with Gemini AI
-        print("  🤖 Generating AI content with Gemini...")
-        report_content = gemini_client.generate_report(
+        # Generate report content with NVIDIA NIM.
+        print("  🤖 Generating AI content with NVIDIA NIM...")
+        report_content = nim_financial_client.generate_report(
             company_name,
             financial_data,
             predictions,
@@ -312,7 +312,7 @@ class ReportGenerator:
         )
         
         if not report_content:
-            raise Exception("Empty report content from Gemini API")
+            raise Exception("Empty report content from NVIDIA NIM")
         
         word_count = len(report_content.split())
         print(f"  ✅ Generated {word_count:,} words")
@@ -506,7 +506,7 @@ word_count: {word_count}
             f"            {html_content}\n"
             "        </div>\n"
             "        <div class=\"footer\">\n"
-            "            <p><strong>Finalyst</strong> | Powered by Advanced ML & Gemini AI</p>\n"
+            "            <p><strong>Finalyst</strong> | Powered by Advanced ML & NVIDIA NIM</p>\n"
             f"            <p>Version 1.0 | {datetime.now().year}</p>\n"
             "            <div class=\"disclaimer\">\n"
             "                <p><strong>⚠️ Disclaimer:</strong> This report was generated automatically using AI-powered analysis. \n"

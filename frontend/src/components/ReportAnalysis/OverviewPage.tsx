@@ -161,7 +161,7 @@ const OverviewPage: React.FC = () => {
               <Sparkles className="overview-summary-icon" />
               AI-Generated Executive Summary
             </h3>
-            <span className="overview-badge">Powered by Gemini AI</span>
+            <span className="overview-badge">Powered by NVIDIA NIM</span>
           </div>
 
           {reportSummary ? (

@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
+import logging
 
 from sqlalchemy.orm import Session
 
@@ -12,6 +14,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models.processing_job import ProcessingJob
 from app.models.report import Report
+from app.observability import log_context
 from app.services.artifact_service import (
     EXTRACTED_JSON,
     FINANCIALS_XLSX,
@@ -21,6 +24,7 @@ from app.services.artifact_service import (
     upload_report_artifact,
 )
 TERMINAL_STATUSES = {"completed", "failed"}
+logger = logging.getLogger(__name__)
 
 
 class RetryableProcessingError(RuntimeError):
@@ -44,10 +48,21 @@ def _set_progress(
     progress: int,
     status: str = "processing",
 ) -> None:
+    started = perf_counter()
     job.status = status
     job.stage = stage
     job.progress = max(0, min(progress, 100))
     db.commit()
+    logger.info(
+        "Report processing stage persisted",
+        extra={
+            "event": "report_stage_changed",
+            "job_id": job.id,
+            "report_id": job.report_id,
+            "stage": stage,
+            "duration_ms": round((perf_counter() - started) * 1000, 2),
+        },
+    )
 
 
 def process_report(job_id: str, report_id: int) -> None:
@@ -73,52 +88,53 @@ def process_report(job_id: str, report_id: int) -> None:
             db.commit()
             return
 
-        job.attempts += 1
-        job.started_at = job.started_at or datetime.utcnow()
-        job.finished_at = None
-        job.error_code = None
-        job.error_message = None
-        report.status = "processing"
-        _set_progress(db, job, stage="downloading", progress=10)
-        extractor, validator, excel_generator = get_processing_services()
+        with log_context(job_id=job_id, report_id=report_id):
+            job.attempts += 1
+            job.started_at = job.started_at or datetime.utcnow()
+            job.finished_at = None
+            job.error_code = None
+            job.error_message = None
+            report.status = "processing"
+            _set_progress(db, job, stage="downloading", progress=10)
+            extractor, validator, excel_generator = get_processing_services()
 
-        with materialize_artifact(
-            db, report.id, report.user_id, SOURCE_PDF, suffix=".pdf"
-        ) as source_path, TemporaryDirectory(prefix="finalyst-output-") as output_dir:
-            _set_progress(db, job, stage="extracting", progress=25)
-            extracted_data = extractor.extract_from_pdf(
-                source_path, report.company_name
-            )
-
-            _set_progress(db, job, stage="validating", progress=50)
-            cleaned_data = validator.validate_and_clean(
-                extracted_data["financial_data"]
-            )
-
-            _set_progress(db, job, stage="generating", progress=65)
-            json_path = Path(output_dir) / "extracted.json"
-            ml_data_path = Path(output_dir) / "ml-data.json"
-            excel_path = Path(output_dir) / "financials.xlsx"
-            extractor.save_extracted_data(cleaned_data, str(json_path))
-            ml_ready_data = extracted_data.get("ml_ready_data")
-            if ml_ready_data:
-                extractor.save_extracted_data(ml_ready_data, str(ml_data_path))
-            excel_generator.generate_excel(cleaned_data, str(excel_path))
-
-            _set_progress(db, job, stage="uploading", progress=80)
-            extracted_artifact = upload_report_artifact(
-                db, report.id, report.user_id, EXTRACTED_JSON, json_path
-            )
-            financials_artifact = upload_report_artifact(
-                db, report.id, report.user_id, FINANCIALS_XLSX, excel_path
-            )
-            ml_data_artifact = (
-                upload_report_artifact(
-                    db, report.id, report.user_id, ML_DATA_JSON, ml_data_path
+            with materialize_artifact(
+                db, report.id, report.user_id, SOURCE_PDF, suffix=".pdf"
+            ) as source_path, TemporaryDirectory(prefix="finalyst-output-") as output_dir:
+                _set_progress(db, job, stage="extracting", progress=25)
+                extracted_data = extractor.extract_from_pdf(
+                    source_path, report.company_name
                 )
-                if ml_ready_data
-                else None
-            )
+
+                _set_progress(db, job, stage="validating", progress=50)
+                cleaned_data = validator.validate_and_clean(
+                    extracted_data["financial_data"]
+                )
+
+                _set_progress(db, job, stage="generating", progress=65)
+                json_path = Path(output_dir) / "extracted.json"
+                ml_data_path = Path(output_dir) / "ml-data.json"
+                excel_path = Path(output_dir) / "financials.xlsx"
+                extractor.save_extracted_data(cleaned_data, str(json_path))
+                ml_ready_data = extracted_data.get("ml_ready_data")
+                if ml_ready_data:
+                    extractor.save_extracted_data(ml_ready_data, str(ml_data_path))
+                excel_generator.generate_excel(cleaned_data, str(excel_path))
+
+                _set_progress(db, job, stage="uploading", progress=80)
+                extracted_artifact = upload_report_artifact(
+                    db, report.id, report.user_id, EXTRACTED_JSON, json_path
+                )
+                financials_artifact = upload_report_artifact(
+                    db, report.id, report.user_id, FINANCIALS_XLSX, excel_path
+                )
+                ml_data_artifact = (
+                    upload_report_artifact(
+                        db, report.id, report.user_id, ML_DATA_JSON, ml_data_path
+                    )
+                    if ml_ready_data
+                    else None
+                )
 
         report.extracted_data_path = extracted_artifact.storage_key
         report.ml_data_path = (

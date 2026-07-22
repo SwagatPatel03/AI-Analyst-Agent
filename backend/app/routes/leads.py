@@ -266,7 +266,7 @@ async def leads_health_check():
         service = LeadGeneratorService()
         return {
             "status": "healthy",
-            "groq_client": "ok",
+            "nim_client": "ok",
             "email_service": "ok"
         }
     except Exception as e:

@@ -632,7 +632,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                 </h3>
                 <div className="flex items-center gap-3">
                   <span className="px-3 py-1 text-xs font-semibold text-blue-700 bg-blue-100 rounded-full">
-                    Powered by Gemini AI
+                    Powered by NVIDIA NIM
                   </span>
                 </div>
               </div>
@@ -1111,7 +1111,7 @@ const AnalysisView: React.FC<AnalysisViewProps> = ({ report, onBack }) => {
                 </p>
                 <p className="flex items-center">
                   <span className="mr-2">🤖</span>
-                  Powered by Groq AI for intelligent analysis
+                  Powered by NVIDIA NIM for intelligent analysis
                 </p>
                 <p className="flex items-center">
                   <span className="mr-2">⚡</span>

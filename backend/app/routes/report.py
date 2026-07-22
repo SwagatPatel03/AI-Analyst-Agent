@@ -261,10 +261,10 @@ async def generate_comprehensive_report(
     db: Session = Depends(get_db)
 ):
     """
-    Generate comprehensive AI-powered report using Gemini
+    Generate comprehensive AI-powered report using NVIDIA NIM
     
     Features:
-    - Gemini AI analysis
+    - NVIDIA NIM analysis
     - Professional HTML/PDF output
     - Embedded visualizations
     - Executive summary
@@ -325,7 +325,7 @@ async def generate_comprehensive_report(
         
         # Generate report (without visualizations in the report content)
         with TemporaryDirectory(prefix="finalyst-report-") as output_dir:
-            report_result = report_generator.generate_gemini_report(
+            report_result = report_generator.generate_nim_report(
                 financial_data=financial_data,
                 predictions=predictions,
                 company_name=report.company_name,
@@ -689,7 +689,7 @@ async def get_report_summary(
     Get the generated report summary
     
     Returns:
-        The Gemini-generated report summary as markdown text
+        The NVIDIA NIM-generated report summary as markdown text
     """
     # Authenticate user
     user = auth_service.get_current_user(db, token)

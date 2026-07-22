@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from time import perf_counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 from app.config import settings
 from app.database import SessionLocal
 from app.models.processing_job import ProcessingJob
+from app.observability import configure_logging, log_context
 from app.services.job_queue import get_sqs_client
 from app.services.report_processing import RetryableProcessingError, process_report
 
@@ -52,6 +54,7 @@ def visibility_heartbeat(client: Any, receipt_handle: str) -> Iterator[None]:
 
 
 def handle_message(client, message: dict) -> None:
+    started = perf_counter()
     receipt_handle = message["ReceiptHandle"]
     try:
         payload = json.loads(message["Body"])
@@ -88,10 +91,21 @@ def handle_message(client, message: dict) -> None:
         db.close()
 
     try:
-        with visibility_heartbeat(client, receipt_handle):
-            process_report(job_id, report_id)
+        with log_context(job_id=job_id, report_id=report_id, stage="processing"):
+            with visibility_heartbeat(client, receipt_handle):
+                process_report(job_id, report_id)
     except RetryableProcessingError:
-        logger.exception("Report job %s will be retried", job_id)
+        logger.exception(
+            "Report job %s will be retried",
+            job_id,
+            extra={
+                "event": "worker_job_retry",
+                "job_id": job_id,
+                "report_id": report_id,
+                "stage": "retrying",
+                "duration_ms": round((perf_counter() - started) * 1000, 2),
+            },
+        )
         client.change_message_visibility(
             QueueUrl=settings.AWS_SQS_QUEUE_URL,
             ReceiptHandle=receipt_handle,
@@ -99,7 +113,17 @@ def handle_message(client, message: dict) -> None:
         )
         return
     except Exception:
-        logger.exception("Unexpected worker failure for report job %s", job_id)
+        logger.exception(
+            "Unexpected worker failure for report job %s",
+            job_id,
+            extra={
+                "event": "worker_job_failed",
+                "job_id": job_id,
+                "report_id": report_id,
+                "stage": "failed",
+                "duration_ms": round((perf_counter() - started) * 1000, 2),
+            },
+        )
         client.change_message_visibility(
             QueueUrl=settings.AWS_SQS_QUEUE_URL,
             ReceiptHandle=receipt_handle,
@@ -110,6 +134,16 @@ def handle_message(client, message: dict) -> None:
     client.delete_message(
         QueueUrl=settings.AWS_SQS_QUEUE_URL,
         ReceiptHandle=receipt_handle,
+    )
+    logger.info(
+        "Report job completed",
+        extra={
+            "event": "worker_job_completed",
+            "job_id": job_id,
+            "report_id": report_id,
+            "stage": "completed",
+            "duration_ms": round((perf_counter() - started) * 1000, 2),
+        },
     )
 
 
@@ -131,5 +165,5 @@ def run_forever() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    configure_logging()
     run_forever()

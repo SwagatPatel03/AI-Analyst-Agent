@@ -4,11 +4,10 @@ Main FastAPI application entry point
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
-from app.database import engine, Base
-from app.routes import auth, upload, analysis, chatbot, report, leads, department_leads, jobs
+from app.routes import auth, upload, analysis, artifacts, chatbot, report, leads, department_leads, health, jobs
+from app.observability import configure_logging, request_logging_middleware
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+configure_logging()
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -16,6 +15,7 @@ app = FastAPI(
     description="AI-powered financial analyst agent",
     version="1.0.0"
 )
+app.middleware("http")(request_logging_middleware)
 
 # Configure CORS
 app.add_middleware(
@@ -27,15 +27,16 @@ app.add_middleware(
 )
 
 # Register all routes
-app.include_router(auth.router)
-app.include_router(upload.router)
-app.include_router(analysis.router)
-app.include_router(analysis.artifact_router)
-app.include_router(chatbot.router)
-app.include_router(report.router)
-app.include_router(leads.router)  # Investment lead generation routes
-app.include_router(department_leads.router)  # Department lead extraction from Excel
-app.include_router(jobs.router)
+app.include_router(auth.router, prefix=settings.API_PREFIX)
+app.include_router(upload.router, prefix=settings.API_PREFIX)
+app.include_router(analysis.router, prefix=settings.API_PREFIX)
+app.include_router(artifacts.router, prefix=settings.API_PREFIX)
+app.include_router(chatbot.router, prefix=settings.API_PREFIX)
+app.include_router(report.router, prefix=settings.API_PREFIX)
+app.include_router(leads.router, prefix=settings.API_PREFIX)
+app.include_router(department_leads.router, prefix=settings.API_PREFIX)
+app.include_router(jobs.router, prefix=settings.API_PREFIX)
+app.include_router(health.router, prefix=settings.API_PREFIX)
 
 @app.get("/")
 async def root():
@@ -56,13 +57,14 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy"}
+    """Compatibility alias for the liveness endpoint."""
+    return {"status": "live"}
 
 
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
-        "main:app",
+        "app.main:app",
         host="0.0.0.0",
         port=8000,
         reload=settings.DEBUG

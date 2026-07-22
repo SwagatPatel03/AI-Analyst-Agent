@@ -9,10 +9,15 @@ from sqlalchemy.orm import Session
 from app.models.report import Report
 from app.models.analysis import Analysis
 from app.models.user import User
-from app.utils.groq_client import GroqClient
+from app.utils.nim_client import NIMClient
 from app.services.email_service import EmailService
 from app.config import settings
 from app.services.artifact_service import EXTRACTED_JSON, materialize_artifact
+from app.services.financial_calculations import (
+    calculate_lead_assessment,
+    enrich_with_deterministic_metrics,
+    rank_leads,
+)
 
 
 class LeadGeneratorService:
@@ -23,7 +28,7 @@ class LeadGeneratorService:
     """
     
     def __init__(self):
-        self.groq_client = GroqClient()
+        self.nim_client = NIMClient()
         self.email_service = EmailService()
     
     def generate_leads_from_report(
@@ -70,6 +75,8 @@ class LeadGeneratorService:
         ).first()
         predictions = analysis.ml_predictions if analysis else None
         
+        extracted_data = enrich_with_deterministic_metrics(extracted_data)
+
         # Prepare evidence text
         evidence = self._prepare_evidence_text(
             report.company_name,
@@ -84,7 +91,8 @@ class LeadGeneratorService:
             evidence=evidence
         )
         
-        return leads_data
+        assessment = calculate_lead_assessment(extracted_data, predictions)
+        return self._apply_deterministic_lead_results(leads_data, assessment)
     
     def generate_and_email_leads(
         self,
@@ -156,6 +164,8 @@ class LeadGeneratorService:
         Converts extracted_data JSON into readable text for LLM analysis
         Similar to friend's dept_text files, but for financial data
         """
+        extracted_data = enrich_with_deterministic_metrics(extracted_data)
+        deterministic = extracted_data["deterministic_calculations"]
         parts = []
         
         parts.append(f"=== {company} Financial Analysis ({year}) ===\n")
@@ -167,8 +177,9 @@ class LeadGeneratorService:
             parts.append(f"Current: ${rev.get('current', 0):,.0f}")
             if "previous" in rev:
                 parts.append(f"Previous: ${rev.get('previous', 0):,.0f}")
-                growth = ((rev['current'] - rev['previous']) / rev['previous'] * 100) if rev['previous'] else 0
-                parts.append(f"Growth: {growth:.1f}%")
+                growth = deterministic["metrics"].get("revenue_growth_yoy")
+                if growth is not None:
+                    parts.append(f"Python-calculated growth: {growth:.2f}%")
         
         if "net_income" in extracted_data:
             ni = extracted_data["net_income"]
@@ -178,9 +189,9 @@ class LeadGeneratorService:
                 parts.append(f"Previous: ${ni.get('previous', 0):,.0f}")
         
         # Key Ratios
-        if "key_metrics" in extracted_data:
-            metrics = extracted_data["key_metrics"]
-            parts.append(f"\n[Key Financial Ratios]")
+        if deterministic["metrics"]:
+            metrics = deterministic["metrics"]
+            parts.append(f"\n[Python-Calculated Financial Metrics]")
             for key, value in metrics.items():
                 if isinstance(value, (int, float)):
                     parts.append(f"{key}: {value:.2f}")
@@ -250,7 +261,7 @@ class LeadGeneratorService:
     
     def _extract_leads_with_llm(self, company: str, evidence: str) -> Dict:
         """
-        Calls Groq LLM to extract investment leads from financial evidence
+        Calls NVIDIA NIM to extract investment leads from financial evidence.
         Adapted from friend's 2_llm.py
         
         Returns structured JSON with:
@@ -264,7 +275,6 @@ class LeadGeneratorService:
 {
   "company": "<string>",
   "summary": "<2-3 sentence executive summary>",
-  "rating": "<Strong Buy|Buy|Hold|Sell|Strong Sell>",
   "opportunities": [
     {
       "title": "<opportunity title>",
@@ -287,14 +297,14 @@ class LeadGeneratorService:
       "impact": "<High|Medium|Low>",
       "evidence": "<supporting data>"
     }
-  ],
-  "key_metrics": {
-    "investment_score": 0-100,
-    "confidence": "<High|Medium|Low>"
-  }
+  ]
 }
 
-Base everything on the provided financial data. If data is missing, mark as "Unknown" or leave empty.
+The evidence includes authoritative Python-calculated metrics and forecast gates.
+Only explain those supplied results. Do not perform arithmetic, calculate a score
+or rating, compare values, or rank any list. The backend ignores model ordering
+and deterministically adds scores, ranks, confidence, and rating afterward.
+If data is missing, mark it as "Unknown" or leave it empty.
 """
         
         user_prompt = f"""Company: {company}
@@ -307,8 +317,8 @@ Financial Evidence:
 Return JSON only with investment analysis.
 """
         
-        # Call Groq API (chat_completion only takes messages and optional context)
-        response = self.groq_client.chat_completion(
+        # Call NVIDIA NIM (chat_completion takes messages and optional context).
+        response = self.nim_client.chat_completion(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
@@ -321,6 +331,27 @@ Return JSON only with investment analysis.
         leads_data = json.loads(json_text)
         
         return leads_data
+
+    @staticmethod
+    def _apply_deterministic_lead_results(
+        leads_data: Dict,
+        assessment: Dict,
+    ) -> Dict:
+        """Replace model-supplied arithmetic and ordering with Python results."""
+        result = dict(leads_data)
+        result["opportunities"] = rank_leads(
+            result.get("opportunities", []), "opportunity"
+        )
+        result["risks"] = rank_leads(result.get("risks", []), "risk")
+        result["catalysts"] = rank_leads(result.get("catalysts", []), "catalyst")
+        result["rating"] = assessment["rating"]
+        result["key_metrics"] = {
+            "investment_score": assessment["investment_score"],
+            "confidence": assessment["confidence"],
+            "calculation_engine": assessment["calculation_engine"],
+            "contributions": assessment["contributions"],
+        }
+        return result
     
     def _extract_first_json_block(self, text: str) -> str:
         """

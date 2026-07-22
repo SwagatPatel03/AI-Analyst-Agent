@@ -21,6 +21,9 @@ def test_two_annual_periods_return_scenario_contract():
         "sufficient_for_forecast": False,
     }
     assert len(result["scenarios"]) == 3
+    assert result["forecast_inputs"]["observations"] == [100.0, 110.0]
+    assert result["confidence_gate"]["history_gate_passed"] is False
+    assert result["confidence_gate"]["passed"] is False
     assert result["assumptions"]
     assert result["warnings"]
     assert "forecast" not in result
@@ -53,6 +56,8 @@ def test_eight_quarters_are_validated_before_forecasting():
     assert result["data_points"] == 8
     assert result["analysis_mode"] == "forecast"
     assert result["selected_model"] == "drift"
+    assert result["confidence_gate"]["passed"] is True
+    assert result["confidence_gate"]["validation_improvement_pct"] >= 5
     assert all(row["walk_forward_folds"] == 4 for row in result["validation"])
 
 
@@ -81,5 +86,23 @@ def test_enough_history_stays_scenario_only_when_naive_is_not_beaten():
 
     assert result["analysis_mode"] == "scenario_projection"
     assert result["sufficient_for_forecast"] is False
+    assert result["confidence_gate"]["validation_gate_passed"] is False
     assert "forecast" not in result
     assert any("naive baseline" in warning for warning in result["warnings"])
+
+
+def test_small_validation_win_does_not_clear_confidence_gate():
+    gate = HonestForecaster()._evaluate_confidence_gate(
+        [
+            {"model": "naive", "mae": 10.0},
+            {"model": "drift", "mae": 9.7},
+            {"model": "exponential_smoothing", "mae": 11.0},
+        ],
+        data_points=8,
+        minimum_periods=5,
+    )
+
+    assert gate["history_gate_passed"] is True
+    assert gate["validation_improvement_pct"] == 3.0
+    assert gate["validation_gate_passed"] is False
+    assert gate["passed"] is False

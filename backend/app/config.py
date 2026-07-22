@@ -8,14 +8,13 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    API_PREFIX: str = ""
+    LOG_LEVEL: str = "INFO"
     
     # Database
     DATABASE_URL: str
     
-    # AI APIs
-    GROQ_API_KEY: str
-    GEMINI_API_KEY: str = "not-configured"  # Optional
-    
+    # AI API
     # Email - Mailgun (Primary)
     MAILGUN_API_KEY: str = "not-configured"  # Optional
     MAILGUN_DOMAIN: str = "not-configured"  # Optional
@@ -48,6 +47,14 @@ class Settings(BaseSettings):
     SQS_VISIBILITY_TIMEOUT: int = 900
     SQS_VISIBILITY_HEARTBEAT_SECONDS: int = 300
     SQS_WAIT_TIME_SECONDS: int = 20
+
+    # NVIDIA NIM exposes an OpenAI-compatible chat-completions API.
+    NIM_API_KEY: str = "not-configured"
+    NIM_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NIM_MODEL: str = "nvidia/nemotron-3-super-120b-a12b"
+    NIM_FALLBACK_MODEL: str = "nvidia/nemotron-3-nano-30b-a3b"
+    NIM_REQUEST_TIMEOUT_SECONDS: float = 60.0
+    NIM_FINANCIAL_TEMPERATURE: float = 0.1
     
     # CORS
     CORS_ORIGINS: str

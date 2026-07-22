@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 ANNUAL_MIN_PERIODS = 5
 QUARTERLY_MIN_PERIODS = 8
+MIN_VALIDATION_IMPROVEMENT_PCT = 5.0
 
 
 class HonestForecaster:
@@ -18,6 +19,8 @@ class HonestForecaster:
     def project(self, financial_data: Dict[str, Any], report_id: int) -> Dict[str, Any]:
         frequency = self._detect_frequency(financial_data)
         values, labels = self._extract_history(financial_data, frequency)
+        minimum = QUARTERLY_MIN_PERIODS if frequency == "quarterly" else ANNUAL_MIN_PERIODS
+        horizon = 4 if frequency == "quarterly" else 3
         result: Dict[str, Any] = {
             "analysis_mode": "scenario_projection",
             "data_points": len(values),
@@ -29,6 +32,20 @@ class HonestForecaster:
             "success": bool(values),
             "report_id": report_id,
             "timestamp": datetime.now().isoformat(),
+            "forecast_inputs": {
+                "calculation_engine": "python-v1",
+                "frequency": frequency,
+                "minimum_periods": minimum,
+                "horizon": horizon,
+                "observations": [round(value, 2) for value in values],
+            },
+            "confidence_gate": {
+                "calculation_engine": "python-v1",
+                "passed": False,
+                "history_gate_passed": len(values) >= minimum,
+                "validation_gate_passed": False,
+                "minimum_validation_improvement_pct": MIN_VALIDATION_IMPROVEMENT_PCT,
+            },
         }
 
         if not values:
@@ -42,7 +59,6 @@ class HonestForecaster:
             {"period": label, "value": round(value, 2)}
             for label, value in zip(labels, values)
         ]
-        minimum = QUARTERLY_MIN_PERIODS if frequency == "quarterly" else ANNUAL_MIN_PERIODS
         if len(values) < minimum:
             result["scenarios"] = self._build_scenarios(values, labels, frequency)
             result["assumptions"] = self._scenario_assumptions(frequency)
@@ -56,19 +72,20 @@ class HonestForecaster:
 
         validation = self._walk_forward_validation(values, frequency)
         result["validation"] = validation
-        naive_mae = self._metric(validation, "naive", "mae")
-        challengers = [row for row in validation if row["model"] != "naive"]
-        best = min(challengers, key=lambda row: row["mae"])
+        gate = self._evaluate_confidence_gate(validation, len(values), minimum)
+        result["confidence_gate"] = gate
 
-        if best["mae"] >= naive_mae:
+        if not gate["passed"]:
             result["scenarios"] = self._build_scenarios(values, labels, frequency)
             result["assumptions"] = self._scenario_assumptions(frequency)
             result["warnings"].append(
-                "No tested method beat the naive baseline in walk-forward validation, so the output remains scenario-only."
+                "No tested method cleared the deterministic validation gate against the naive baseline, so the output remains scenario-only."
             )
             return result
 
-        horizon = 4 if frequency == "quarterly" else 3
+        best = next(
+            row for row in validation if row["model"] == gate["selected_model"]
+        )
         predictions = self._forecast(values, best["model"], horizon)
         future_labels = self._future_labels(labels, frequency, horizon)
         metadata = financial_data.get("metadata")
@@ -103,6 +120,41 @@ class HonestForecaster:
                 "MAPE is unavailable where all validation actuals are zero; MAE remains the selection metric."
             )
         return result
+
+    def _evaluate_confidence_gate(
+        self,
+        validation: Sequence[Dict[str, Any]],
+        data_points: int,
+        minimum_periods: int,
+    ) -> Dict[str, Any]:
+        """Apply an explicit deterministic gate; this is not an LLM confidence claim."""
+        naive_mae = self._metric(validation, "naive", "mae")
+        challengers = [row for row in validation if row["model"] != "naive"]
+        best = min(challengers, key=lambda row: (row["mae"], row["model"]))
+        improvement = (
+            0.0
+            if naive_mae == 0
+            else round(((naive_mae - float(best["mae"])) / naive_mae) * 100, 2)
+        )
+        history_passed = data_points >= minimum_periods
+        validation_passed = (
+            float(best["mae"]) < naive_mae
+            and improvement >= MIN_VALIDATION_IMPROVEMENT_PCT
+        )
+        return {
+            "calculation_engine": "python-v1",
+            "passed": history_passed and validation_passed,
+            "history_gate_passed": history_passed,
+            "validation_gate_passed": validation_passed,
+            "minimum_periods": minimum_periods,
+            "data_points": data_points,
+            "baseline_model": "naive",
+            "baseline_mae": naive_mae,
+            "selected_model": best["model"],
+            "selected_model_mae": float(best["mae"]),
+            "validation_improvement_pct": improvement,
+            "minimum_validation_improvement_pct": MIN_VALIDATION_IMPROVEMENT_PCT,
+        }
 
     def _detect_frequency(self, data: Dict[str, Any]) -> str:
         metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}

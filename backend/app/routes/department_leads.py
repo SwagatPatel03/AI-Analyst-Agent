@@ -41,7 +41,7 @@ async def extract_and_email_leads(
     
     Flow:
     1. Get Report record to find Excel file path
-    2. Extract department leads using Groq LLM
+    2. Extract department leads using NVIDIA NIM
     3. Send email to default address (swagatpatel03@gmail.com)
     """
     
@@ -129,12 +129,12 @@ async def health_check():
     """Health check endpoint"""
     
     # Check environment variables
-    groq_configured = bool(os.getenv('GROQ_API_KEY'))
+    nim_configured = bool(os.getenv('NIM_API_KEY'))
     sendgrid_configured = bool(os.getenv('SENDGRID_API_KEY'))
     
     return {
         "status": "healthy",
-        "groq_configured": groq_configured,
+        "nim_configured": nim_configured,
         "sendgrid_configured": sendgrid_configured,
         "default_email": DepartmentEmailService.DEFAULT_EMAIL
     }

@@ -4,16 +4,14 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
-from pydantic import ValidationError
-
 from app.services.analytical_tools import (
     AnalyticalToolCall,
+    TOOL_CALL_ADAPTER,
     analytical_tool_executor,
     describe_data_paths,
-    parse_tool_call,
     tool_call_json_schema,
 )
-from app.utils.groq_client import groq_client
+from app.utils.nim_client import nim_client
 
 
 class AgenticAnalyst:
@@ -87,27 +85,12 @@ Tool-call JSON schema:
             {"role": "user", "content": base_prompt},
         ]
 
-        last_error: Exception | None = None
-        for attempt in range(1, self.max_attempts + 1):
-            raw_response = groq_client.structured_completion(messages, max_tokens=800)
-            try:
-                return parse_tool_call(raw_response), attempt
-            except (ValidationError, ValueError, json.JSONDecodeError) as exc:
-                last_error = exc
-                messages.extend(
-                    [
-                        {"role": "assistant", "content": raw_response[:2000]},
-                        {
-                            "role": "user",
-                            "content": (
-                                "That tool call failed validation. Return a corrected JSON "
-                                f"object only. Validation error: {exc}"
-                            ),
-                        },
-                    ]
-                )
-
-        raise ValueError(f"model did not return a valid analytical tool call: {last_error}")
+        tool_call = nim_client.structured_completion(
+            messages,
+            schema=TOOL_CALL_ADAPTER,
+            max_tokens=800,
+        )
+        return tool_call, 1
 
     @staticmethod
     def _explain(tool_name: str, result: Dict[str, Any]) -> str:

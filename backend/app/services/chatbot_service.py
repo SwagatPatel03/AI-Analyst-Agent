@@ -4,7 +4,8 @@ AI-powered conversational interface for financial data analysis
 """
 from typing import List, Dict, Any, Optional
 import json
-from app.utils.groq_client import groq_client
+from app.utils.nim_client import nim_client
+from app.services.financial_calculations import enrich_with_deterministic_metrics
 
 
 class ChatbotService:
@@ -40,8 +41,8 @@ class ChatbotService:
         # Build messages for AI
         messages = self._build_messages(context, user_message, chat_history)
         
-        # Get response from Groq AI
-        response = groq_client.chat_completion(messages)
+        # Get response from NVIDIA NIM.
+        response = nim_client.chat_completion(messages)
         
         # Update chat history
         chat_history.append({"role": "user", "content": user_message})
@@ -58,6 +59,8 @@ class ChatbotService:
     
     def _prepare_context(self, financial_data: Dict[str, Any]) -> str:
         """Prepare financial data as context string"""
+        financial_data = enrich_with_deterministic_metrics(financial_data)
+        calculated_metrics = financial_data["deterministic_calculations"]["metrics"]
         
         # DEBUG: Print what we received
         print("\n" + "="*60)
@@ -65,7 +68,7 @@ class ChatbotService:
         print(f"Keys in financial_data: {list(financial_data.keys())}")
         print("="*60 + "\n")
         
-        # Handle nested JSON structure from Gemini extraction
+        # Handle nested JSON structure from NIM extraction.
         metadata = financial_data.get('metadata', {})
         financial_statements = financial_data.get('financial_statements', {})
         financial_ratios = financial_data.get('financial_ratios', {})
@@ -120,12 +123,15 @@ FINANCIAL RATIOS:
 - EPS (Current): {self._format_number(financial_ratios.get('current_year', {}).get('earnings_per_share'))}
 - EPS (Previous): {self._format_number(financial_ratios.get('previous_year', {}).get('earnings_per_share'))}
 - P/E Ratio: {self._format_number(financial_ratios.get('current_year', {}).get('price_to_earnings_ratio'))}
-- ROE: {self._format_number(financial_ratios.get('current_year', {}).get('return_on_equity'))}%
-- ROA: {self._format_number(financial_ratios.get('current_year', {}).get('return_on_assets'))}%
-- Debt-to-Equity: {self._format_number(financial_ratios.get('current_year', {}).get('debt_to_equity_ratio'))}
+- Revenue Growth: {self._format_number(calculated_metrics.get('revenue_growth_yoy'))}%
+- ROE: {self._format_number(calculated_metrics.get('roe'))}%
+- ROA: {self._format_number(calculated_metrics.get('roa'))}%
+- Debt-to-Equity: {self._format_number(calculated_metrics.get('debt_to_equity'))}
 - Current Ratio: {self._format_number(financial_ratios.get('current_year', {}).get('current_ratio'))}
-- Gross Margin: {self._format_number(financial_ratios.get('current_year', {}).get('gross_margin'))}%
-- Operating Margin: {self._format_number(financial_ratios.get('current_year', {}).get('operating_margin'))}%
+- Gross Margin: {self._format_number(calculated_metrics.get('gross_margin'))}%
+- Operating Margin: {self._format_number(calculated_metrics.get('operating_margin'))}%
+- Net Profit Margin: {self._format_number(calculated_metrics.get('net_profit_margin'))}%
+- ROI: {self._format_number(calculated_metrics.get('roi'))}%
 """
         
         # Add segment analysis if available
@@ -177,7 +183,9 @@ Instructions:
 - Be precise with numbers and cite specific metrics
 - If data is not available, clearly state that
 - Provide insights and analysis when appropriate
-- Calculate growth rates, ratios, and trends when relevant
+- Only explain or restate metrics already supplied in the context
+- Never calculate, recompute, estimate, score, or rank financial results
+- If a requested derived result is absent, say it requires the deterministic analysis endpoint
 - Keep responses concise but informative"""
         }
         

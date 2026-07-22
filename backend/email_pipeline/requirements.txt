@@ -2,7 +2,7 @@
 # Minimal requirements to run standalone email pipeline
 
 # Core dependencies
-groq==0.11.0              # LLM API for investment analysis
+httpx==0.27.0             # NVIDIA NIM OpenAI-compatible HTTP API
 sendgrid==6.11.0          # Email sending service
 sqlalchemy==2.0.23        # Database ORM
 psycopg2-binary==2.9.9    # PostgreSQL driver

@@ -4,10 +4,11 @@ Supports: Report emails, Lead analysis, Investment opportunities
 """
 from sendgrid import SendGridAPIClient
 from sendgrid.helpers.mail import Mail, Attachment, FileContent, FileName, FileType, Disposition
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 import base64
 import os
 from app.config import settings
+from app.services.financial_calculations import calculate_lead_assessment
 
 
 def _current_amount(value: Any) -> float:
@@ -22,17 +23,6 @@ def _current_amount(value: Any) -> float:
         return float(value or 0)
     except (TypeError, ValueError):
         return 0.0
-
-
-def _validated_forecast_growth(predictions: Dict[str, Any]) -> Optional[float]:
-    """Return a growth rate only from the evidence-gated forecast contract."""
-    if predictions.get("analysis_mode") != "forecast":
-        return None
-    forecast = predictions.get("forecast")
-    if not isinstance(forecast, list) or not forecast:
-        return None
-    growth_rate = forecast[0].get("growth_rate")
-    return float(growth_rate) if isinstance(growth_rate, (int, float)) else None
 
 
 class EmailService:
@@ -486,64 +476,24 @@ class EmailService:
             Lead analysis with investment score and recommendations
         """
         
-        # Extract metrics (handle different formats)
-        metrics = financial_data.get('key_metrics', {})
-        growth_rate = _validated_forecast_growth(predictions)
+        assessment = calculate_lead_assessment(financial_data, predictions)
+        score = assessment["investment_score"]
         is_scenario_projection = predictions.get("analysis_mode") == "scenario_projection"
-        
-        # Calculate investment score (0-100)
-        score = 50  # Base score
-        
-        # Growth impact
-        if growth_rate is not None and growth_rate > 15:
-            score += 20
-        elif growth_rate is not None and growth_rate > 10:
-            score += 15
-        elif growth_rate is not None and growth_rate > 5:
-            score += 10
-        elif growth_rate is not None and growth_rate < 0:
-            score -= 15
-        
-        # ROE impact
-        roe = metrics.get('roe', 0)
-        if roe and roe > 20:
-            score += 15
-        elif roe and roe > 15:
-            score += 10
-        elif roe and roe < 5:
-            score -= 10
-        
-        # Debt impact
-        debt_ratio = metrics.get('debt_to_equity', 0)
-        if debt_ratio and debt_ratio < 0.5:
-            score += 10
-        elif debt_ratio and debt_ratio > 1.5:
-            score -= 10
-        
-        # Ensure score is between 0-100
-        score = max(0, min(100, score))
-        
-        # Identify strengths
-        strengths = []
-        if growth_rate is not None and growth_rate > 10:
-            strengths.append(f"Validated forecast indicates {growth_rate:.1f}% next-period growth")
-        if roe and roe > 15:
-            strengths.append(f"Excellent ROE: {roe:.1f}%")
-        if debt_ratio and debt_ratio < 0.5:
-            strengths.append(f"Conservative debt levels: {debt_ratio:.2f}")
-        
-        # Identify risks
-        risks = []
-        if growth_rate is not None and growth_rate < 0:
-            risks.append("Validated forecast indicates negative next-period growth")
+
+        strengths = [
+            f"{row['signal']}: {row['value']:.2f} ({row['points']:+d} points)"
+            for row in assessment["contributions"]
+            if row["points"] > 0
+        ]
+        risks = [
+            f"{row['signal']}: {row['value']:.2f} ({row['points']:+d} points)"
+            for row in assessment["contributions"]
+            if row["points"] < 0
+        ]
         if is_scenario_projection:
             risks.append(
                 "Revenue outlook is scenario-only; no single forecast or probability is supported."
             )
-        if roe and roe < 5:
-            risks.append("Low return on equity")
-        if debt_ratio and debt_ratio > 1.5:
-            risks.append("High debt-to-equity ratio")
         
         # Action items
         actions = []
@@ -563,7 +513,10 @@ class EmailService:
             "key_strengths": strengths,
             "risk_factors": risks,
             "action_items": actions,
-            "recommendation": self._get_investment_recommendation(score)
+            "recommendation": self._get_investment_recommendation(score),
+            "confidence": assessment["confidence"],
+            "calculation_engine": assessment["calculation_engine"],
+            "score_contributions": assessment["contributions"],
         }
     
     def _get_investment_recommendation(self, score: int) -> str:

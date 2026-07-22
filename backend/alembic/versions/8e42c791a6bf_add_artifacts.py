@@ -20,7 +20,15 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     op.alter_column("reports", "file_path", existing_type=sa.String(), nullable=True)
     op.alter_column("reports", "extracted_data_path", existing_type=sa.String(), nullable=True)
-    op.alter_column("reports", "ml_data_path", existing_type=sa.String(), nullable=True)
+    report_columns = {
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns("reports")
+    }
+    if "ml_data_path" in report_columns:
+        op.alter_column(
+            "reports", "ml_data_path", existing_type=sa.String(), nullable=True
+        )
+    else:
+        op.add_column("reports", sa.Column("ml_data_path", sa.String(), nullable=True))
     op.alter_column("reports", "excel_path", existing_type=sa.String(), nullable=True)
     op.create_table(
         "artifacts",

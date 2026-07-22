@@ -479,7 +479,7 @@ const EmailPage: React.FC = () => {
               </li>
               <li>
                 <CheckCircle className="feature-icon" />
-                Powered by Groq AI
+                Powered by NVIDIA NIM
               </li>
               <li>
                 <CheckCircle className="feature-icon" />

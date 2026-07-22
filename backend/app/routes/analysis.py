@@ -2,12 +2,10 @@
 Analysis routes
 """
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, status
-from fastapi.responses import RedirectResponse, StreamingResponse
-from starlette.background import BackgroundTask
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from typing import List
-from tempfile import SpooledTemporaryFile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -23,7 +21,6 @@ from app.config import settings
 from app.services.artifact_service import (
     FINANCIALS_XLSX,
     SOURCE_PDF,
-    artifact_download_filename,
     find_artifact,
     get_artifact_store,
     materialize_artifact,
@@ -81,6 +78,31 @@ def _sync_visualization_artifacts(db: Session, analysis: Analysis) -> List[str]:
     db.flush()
     analysis.visualizations = [str(artifact.id) for artifact in ordered_artifacts]
     return [_artifact_url(artifact) for artifact in ordered_artifacts]
+
+
+@artifact_router.get("/artifacts/{artifact_id}")
+async def serve_artifact(
+    artifact_id: str,
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+):
+    """Compatibility route retained for older router imports."""
+    user = auth_service.get_current_user(db, token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid authentication")
+    artifact = db.query(Artifact).join(
+        Report, Artifact.report_id == Report.id
+    ).filter(
+        Artifact.id == artifact_id,
+        Artifact.user_id == user.id,
+        Report.user_id == user.id,
+    ).first()
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+
+    from app.routes.artifacts import serve_artifact as serve_artifact_route
+
+    return await serve_artifact_route(artifact_id=artifact_id, token=token, db=db)
 
 
 @router.post("/extract/{report_id}", response_model=AnalysisResponse)
@@ -383,65 +405,6 @@ async def get_report_visualizations(
         "analysis_id": analysis.id,
         "visualizations": artifact_urls
     }
-
-
-@artifact_router.get("/artifacts/{artifact_id}")
-async def serve_artifact(
-    artifact_id: str,
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-):
-    """
-    Serve a database-backed artifact owned by the authenticated user.
-    """
-    user = auth_service.get_current_user(db, token)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication"
-        )
-    
-    artifact = db.query(Artifact).join(
-        Report, Artifact.report_id == Report.id
-    ).filter(
-        Artifact.id == artifact_id,
-        Artifact.user_id == user.id,
-        Report.user_id == user.id,
-    ).first()
-
-    # Use 404 for missing and unowned IDs to avoid disclosing artifact existence.
-    if not artifact:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Artifact not found"
-        )
-
-    filename = artifact_download_filename(artifact)
-    store = get_artifact_store()
-    download_url = store.create_download_url(
-        artifact.storage_key,
-        expires_in=settings.ARTIFACT_URL_EXPIRE_SECONDS,
-        filename=filename,
-    )
-    if download_url:
-        return RedirectResponse(download_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-
-    # Local development remains private: stream only after the ownership check.
-    temporary = SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
-    try:
-        store.download(artifact.storage_key, temporary)
-    except FileNotFoundError:
-        temporary.close()
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Artifact file not found",
-        )
-    return StreamingResponse(
-        temporary,
-        media_type=artifact.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        background=BackgroundTask(temporary.close),
-    )
 
 
 @router.get("/excel/{report_id}")

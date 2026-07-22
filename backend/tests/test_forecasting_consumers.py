@@ -78,6 +78,8 @@ def test_report_generation_consumes_scenario_projection_contract():
     assert "ML-powered analysis projects" not in report
     assert '"analysis_mode": "scenario_projection"' in prompt
     assert "Do not invent confidence intervals" in prompt
+    assert "Never calculate, recompute, estimate, rank" in prompt
+    assert "'calculation_engine': 'python-v1'" in prompt
 
 
 def test_email_generation_consumes_scenario_projection_contract():
