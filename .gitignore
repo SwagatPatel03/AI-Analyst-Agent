@@ -15,6 +15,7 @@ tests/
 !backend/tests/test_honest_forecasting.py
 !backend/tests/test_upload_filename.py
 !backend/tests/test_cloud_foundation_e2e.py
+!backend/tests/test_cloudformation_template.py
 !backend/tests/test_health_observability.py
 !backend/tests/test_nim_client.py
 # Ignore all markdown files except README.md and docs/README.md

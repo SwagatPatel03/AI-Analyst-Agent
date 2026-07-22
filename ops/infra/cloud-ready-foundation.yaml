@@ -391,7 +391,9 @@ Resources:
         CookiesConfig:
           CookieBehavior: all
         HeadersConfig:
-          HeaderBehavior: allViewerExceptHostHeader
+          HeaderBehavior: allExcept
+          Headers:
+            - Host
         QueryStringsConfig:
           QueryStringBehavior: all
 
