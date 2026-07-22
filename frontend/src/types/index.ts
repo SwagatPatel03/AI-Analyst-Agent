@@ -35,8 +35,32 @@ export interface Report {
   company_name: string;
   report_year: number | null;
   filename: string;
-  status: 'uploaded' | 'processing' | 'completed' | 'failed';
+  status: 'uploaded' | 'queued' | 'processing' | 'completed' | 'failed';
   created_at: string;
+}
+
+export type ProcessingJobStatus = 'queued' | 'processing' | 'completed' | 'failed';
+
+export interface ProcessingJob {
+  id: string;
+  report_id: number;
+  status: ProcessingJobStatus;
+  stage: string;
+  progress: number;
+  attempts: number;
+  error_code: string | null;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ReportUploadResponse {
+  message: string;
+  report_id: number;
+  job_id: string;
+  company_name: string;
+  artifacts: Record<string, string>;
+  status: 'queued';
 }
 
 export interface FinancialData {
@@ -75,31 +99,39 @@ export interface Predictions {
   error?: string;
   report_id?: number;
   timestamp?: string;
-  growth_rate?: {
-    predicted: number;
-    confidence_lower: number;
-    confidence_upper: number;
-    confidence_level: number;
-  };
-  sales_forecast?: Array<{
-    year: number;
-    predicted_revenue: number;
-    growth_rate: number;
-    currency: string;
+  analysis_mode: 'scenario_projection' | 'forecast';
+  data_points: number;
+  data_frequency: 'annual' | 'quarterly';
+  sufficient_for_forecast: boolean;
+  scenarios: ForecastScenario[];
+  assumptions: string[];
+  warnings: string[];
+  observed_periods?: ForecastValue[];
+  validation?: ForecastValidation[];
+  selected_model?: 'naive' | 'drift' | 'exponential_smoothing';
+  forecast?: Array<ForecastValue & {
+    growth_rate: number | null;
+    currency?: string;
   }>;
-  segment_breakdown?: Array<{
-    segment: string;
-    current_revenue: number;
-    proportion: number;
-    predicted_growth: number;
-  }>;
-  recommendations?: Array<string | {
-    category?: string;
-    icon?: string;
-    title?: string;
-    description?: string;
-    action?: string;
-  }>;
+}
+
+export interface ForecastValue {
+  period: string | number;
+  value: number;
+}
+
+export interface ForecastScenario {
+  name: 'downside' | 'base' | 'upside';
+  description: string;
+  growth_rate: number;
+  projections: ForecastValue[];
+}
+
+export interface ForecastValidation {
+  model: 'naive' | 'drift' | 'exponential_smoothing';
+  mae: number;
+  mape: number | null;
+  walk_forward_folds: number;
 }
 
 // Chat types
@@ -111,14 +143,14 @@ export interface ChatMessage {
 export interface AgenticAnalysisResult {
   success: boolean;
   query: string;
-  // Textual analysis from the agent (optional)
-  analysis?: string;
-  // Raw code the agent may have executed
-  code_executed?: string;
-  // Structured result block when code execution returns output/errors
-  result?: { output?: string; errors?: string } | Record<string, unknown> | null;
+  tool_call?: {
+    name: 'calculate_ratio' | 'compare_periods' | 'detect_outliers' | 'rank_segments' | 'create_chart' | 'summarize_trends';
+    arguments: Record<string, unknown>;
+  } | null;
+  result?: Record<string, unknown> | null;
   explanation?: string;
   error?: string;
+  attempts?: number;
 }
 
 // Visualization types

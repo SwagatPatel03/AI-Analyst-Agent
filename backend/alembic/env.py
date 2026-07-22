@@ -8,7 +8,7 @@ from alembic import context
 # Import your models and config
 from app.config import settings
 from app.database import Base
-from app.models import user, report, analysis
+from app.models import user, report, analysis, artifact, processing_job
 
 # this is the Alembic Config object
 config = context.config

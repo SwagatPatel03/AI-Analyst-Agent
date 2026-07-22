@@ -6,7 +6,7 @@
 
 This standalone CLI pipeline generates personalized investment analysis emails:
 1. **Ingest** - Extract financial data from database → Evidence text files
-2. **LLM Analysis** - Use Groq AI to extract opportunities/risks/catalysts
+2. **LLM Analysis** - Use NVIDIA NIM to extract opportunities/risks/catalysts
 3. **Email** - Send professional HTML emails via SendGrid
 
 ## 📁 Architecture
@@ -33,7 +33,9 @@ Set these before running:
 
 ```bash
 # Required for LLM analysis
-export GROQ_API_KEY=gsk_your_key_here
+export NIM_API_KEY=nvapi_your_key_here
+export NIM_BASE_URL=https://integrate.api.nvidia.com/v1
+export NIM_MODEL=nvidia/nemotron-3-super-120b-a12b
 
 # Required for sending emails (not needed in preview mode)
 export SENDGRID_API_KEY=SG.your_key_here
@@ -83,7 +85,7 @@ python orchestrate.py --contacts investors.csv
 └─────────────────┬───────────────────────────┘
                   │
 ┌─────────────────▼───────────────────────────┐
-│ 2. LLM ANALYSIS (Groq AI)                   │
+│ 2. LLM ANALYSIS (NVIDIA NIM)                │
 │    evidence/*.txt → leads/microsoft.json    │
 │    Extracts:                                │
 │    - Investment opportunities               │
@@ -116,13 +118,9 @@ Professional HTML design:
 
 ### Change LLM Model
 
-Edit `2_llm.py`:
-```python
-self.groq_client.chat_completion(
-    model="llama-3.1-70b-versatile",  # Change this
-    temperature=0.2,                   # Or adjust temperature
-    messages=[...]
-)
+Set the model identifier exposed by the hosted or self-hosted NIM endpoint:
+```bash
+export NIM_MODEL=nvidia/nemotron-3-super-120b-a12b
 ```
 
 ### Modify Email Template
@@ -174,9 +172,9 @@ Net Income: $72.4B
 
 ## 🐛 Troubleshooting
 
-### "GROQ_API_KEY not set"
+### "NIM_API_KEY not set"
 ```bash
-export GROQ_API_KEY=gsk_your_key_here
+export NIM_API_KEY=nvapi_your_key_here
 ```
 
 ### "No financial data found"
@@ -186,8 +184,8 @@ export GROQ_API_KEY=gsk_your_key_here
 
 ### "No leads extracted"
 - Check `evidence/*.txt` files were created
-- Verify GROQ_API_KEY is valid
-- Check Groq API quota/limits
+- Verify NIM_API_KEY is valid
+- Check NVIDIA NIM API quota/limits
 
 ### "Email sending failed"
 - Verify SENDGRID_API_KEY and SENDGRID_FROM_EMAIL
@@ -213,7 +211,7 @@ This pipeline is **standalone** and can run independently. To integrate with the
 ## 📚 Dependencies
 
 From `requirements.txt`:
-- `groq` - LLM API client
+- `httpx` - NVIDIA NIM API client
 - `sendgrid` - Email service
 - `sqlalchemy` - Database ORM
 - Standard library: `os`, `json`, `csv`, `pathlib`

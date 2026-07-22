@@ -1,20 +1,17 @@
-"""
-Google Gemini AI client for comprehensive financial data extraction
-"""
-import google.generativeai as genai
-from app.config import settings
+"""Financial extraction and reporting backed by NVIDIA NIM."""
+from app.utils.nim_client import NIMClient
+from app.services.financial_calculations import enrich_with_deterministic_metrics
 from typing import Optional, Dict, Any, List
 import json
 import re
 
 
-class GeminiClient:
-    """Client for Google Gemini API with advanced financial extraction"""
+class NIMFinancialClient:
+    """Compatibility name for the NVIDIA NIM financial-analysis client."""
     
     def __init__(self):
-        genai.configure(api_key=settings.GEMINI_API_KEY)
-        # Use gemini-2.0-flash for better performance
-        self.model = genai.GenerativeModel('gemini-2.0-flash')
+        self.nim_client = NIMClient()
+        self.model = self.nim_client.generation_model
     
     def chunk_text(self, text: str, max_chunk_size: int = 40000) -> List[str]:
         """Split text into chunks for processing"""
@@ -143,7 +140,9 @@ CRITICAL RULES:
 ✓ Report amounts in MILLIONS (e.g., $245 billion = 245000)
 ✓ Include BOTH current and previous year data where available
 ✓ Use null if value not found (DO NOT guess or make up data)
-✓ Calculate year-over-year growth rates where possible
+✓ Never calculate growth, margins, profit, returns, ratios, scores, or rankings
+✓ Extract raw reported observations only; use null for derived values
+✓ Python calculates every derived metric after extraction
 ✓ Use proper data types: numbers for values, strings for text, arrays for lists
 
 RESPONSE FORMAT - Return ONLY valid JSON (no markdown, no explanations):
@@ -200,7 +199,7 @@ ADDITIONAL TEXT:
     def extract_financial_data(self, text_content: str, company_name: str) -> Dict[str, Any]:
         """Extract comprehensive financial data using multi-pass approach"""
         
-        print(f"📊 Starting Gemini AI extraction for {company_name}...")
+        print(f"📊 Starting NVIDIA NIM extraction for {company_name}...")
         print(f"📄 Document length: {len(text_content):,} characters")
         
         # Chunk the text
@@ -307,72 +306,10 @@ ADDITIONAL TEXT:
         return result
     
     def _calculate_derived_metrics(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        """Calculate additional financial metrics"""
-        try:
-            fs = data.get('financial_statements', {})
-            income = fs.get('income_statement', {}).get('current_year', {})
-            balance = fs.get('balance_sheet', {}).get('current_year', {})
-            cash_flow = fs.get('cash_flow', {}).get('current_year', {})
-            
-            if 'financial_ratios' not in data:
-                data['financial_ratios'] = {}
-            
-            ratios = data['financial_ratios']
-            
-            # Profitability ratios
-            revenue = income.get('revenue')
-            net_income = income.get('net_income')
-            gross_profit = income.get('gross_profit')
-            operating_income = income.get('operating_income')
-            
-            if revenue and revenue > 0:
-                if not ratios.get('gross_margin') and gross_profit:
-                    ratios['gross_margin'] = round((gross_profit / revenue) * 100, 2)
-                if not ratios.get('operating_margin') and operating_income:
-                    ratios['operating_margin'] = round((operating_income / revenue) * 100, 2)
-                if not ratios.get('net_profit_margin') and net_income:
-                    ratios['net_profit_margin'] = round((net_income / revenue) * 100, 2)
-            
-            # Return ratios
-            total_assets = balance.get('total_assets')
-            shareholders_equity = balance.get('total_shareholders_equity')
-            
-            if shareholders_equity and shareholders_equity > 0 and net_income:
-                if not ratios.get('roe'):
-                    ratios['roe'] = round((net_income / shareholders_equity) * 100, 2)
-            
-            if total_assets and total_assets > 0 and net_income:
-                if not ratios.get('roa'):
-                    ratios['roa'] = round((net_income / total_assets) * 100, 2)
-            
-            # Leverage ratios
-            total_liabilities = balance.get('total_liabilities')
-            
-            if shareholders_equity and shareholders_equity > 0 and total_liabilities:
-                if not ratios.get('debt_to_equity'):
-                    ratios['debt_to_equity'] = round(total_liabilities / shareholders_equity, 2)
-            
-            # Liquidity ratios
-            current_assets = balance.get('total_current_assets')
-            current_liabilities = balance.get('total_current_liabilities')
-            
-            if current_liabilities and current_liabilities > 0:
-                if current_assets and not ratios.get('current_ratio'):
-                    ratios['current_ratio'] = round(current_assets / current_liabilities, 2)
-            
-            # Free cash flow
-            operating_cf = cash_flow.get('net_cash_from_operating_activities')
-            capex = cash_flow.get('capital_expenditures')
-            
-            if operating_cf and capex and not cash_flow.get('free_cash_flow'):
-                cash_flow['free_cash_flow'] = operating_cf - abs(capex)
-            
-            print("✅ Calculated derived metrics")
-            
-        except Exception as e:
-            print(f"⚠️  Warning: Error calculating metrics: {str(e)}")
-        
-        return data
+        """Calculate all supported derived metrics in deterministic Python."""
+        calculated = enrich_with_deterministic_metrics(data)
+        print("✅ Calculated derived metrics in Python")
+        return calculated
     
     def extract_ml_ready_data(self, text_content: str, company_name: str) -> Dict[str, Any]:
         """
@@ -419,15 +356,13 @@ Extract the following in EXACT JSON format:
   "total_assets": <total assets as number>,
   "total_liabilities": <total liabilities as number>,
   "shareholders_equity": <shareholders equity as number>,
+  "cost_of_revenue": <current year cost of revenue as number>,
+  "gross_profit": <reported current year gross profit as number>,
+  "total_operating_expenses": <current year operating expenses as number>,
+  "operating_income": <reported current year operating income as number>,
   "key_metrics": {{
     "eps": <earnings per share as number>,
-    "pe_ratio": <price to earnings ratio as number>,
-    "roe": <return on equity % as number>,
-    "debt_to_equity": <debt to equity ratio as number>,
-    "current_ratio": <current ratio as number>,
-    "profit_margin": <profit margin % as number>,
-    "operating_margin": <operating margin % as number>,
-    "quick_ratio": <quick ratio as number>
+    "pe_ratio": <explicitly reported price to earnings ratio or null>
   }}
 }}
 
@@ -436,7 +371,8 @@ INSTRUCTIONS:
 2. Convert all percentages to decimal numbers (e.g., 15.5 not 15.5%)
 3. revenue_history and net_income_history MUST have at least 2 years of data [previous_year, current_year]
 4. If a metric is not found, use null (not 0)
-5. Return ONLY the JSON object, no explanations
+5. Do not calculate growth, profit, margins, returns, ratios, scores, or rankings
+6. Return ONLY the JSON object, no explanations
 
 ANNUAL REPORT TEXT:
 {text_content[:50000]}
@@ -451,7 +387,9 @@ ANNUAL REPORT TEXT:
                 }
             )
             
-            ml_data = self._parse_json_response(response.text)
+            ml_data = enrich_with_deterministic_metrics(
+                self._parse_json_response(response.text)
+            )
             
             # Validate required fields
             required_fields = ['company_name', 'revenue', 'revenue_history', 'net_income', 'net_income_history']
@@ -523,7 +461,7 @@ ANNUAL REPORT TEXT:
             return response.text
         
         except Exception as e:
-            raise Exception(f"Gemini API error: {str(e)}")
+            raise Exception(f"NVIDIA NIM API error: {str(e)}")
     
     def generate_report(
         self,
@@ -545,9 +483,11 @@ ANNUAL REPORT TEXT:
             Generated report as markdown
         
         Raises:
-            Exception: If Gemini API is not configured or generation fails
+            Exception: If NVIDIA NIM is not configured or generation fails
         """
         
+        financial_data = enrich_with_deterministic_metrics(financial_data)
+
         # Build comprehensive prompt
         prompt = self._build_report_prompt(
             company_name,
@@ -563,11 +503,11 @@ ANNUAL REPORT TEXT:
         
         for attempt in range(max_retries):
             try:
-                # Generate content with Gemini
+                # Generate content with NVIDIA NIM.
                 response = self.model.generate_content(prompt)
                 
                 if not response or not response.text:
-                    raise Exception("Empty response from Gemini API")
+                    raise Exception("Empty response from NVIDIA NIM")
                 
                 return response.text
             
@@ -580,12 +520,12 @@ ANNUAL REPORT TEXT:
                 
                 if is_retryable and attempt < max_retries - 1:
                     delay = base_delay * (2 ** attempt)  # Exponential backoff
-                    print(f"  ⚠️  Gemini API busy (attempt {attempt + 1}/{max_retries}), retrying in {delay}s...")
+                    print(f"  ⚠️  NVIDIA NIM busy (attempt {attempt + 1}/{max_retries}), retrying in {delay}s...")
                     time.sleep(delay)
                     continue
                 
                 # If not retryable or final attempt, generate fallback report
-                print(f"  ⚠️  Gemini API unavailable: {error_msg}")
+                print(f"  ⚠️  NVIDIA NIM unavailable: {error_msg}")
                 print(f"  🔄 Generating fallback report with available data...")
                 return self._generate_fallback_report(company_name, financial_data, predictions)
         
@@ -605,6 +545,8 @@ ANNUAL REPORT TEXT:
         Supports both basic and enhanced predictions
         """
         
+        financial_data = enrich_with_deterministic_metrics(financial_data)
+
         # Extract financial data
         revenue = financial_data.get('revenue', {})
         net_income = financial_data.get('net_income', {})
@@ -621,12 +563,29 @@ ANNUAL REPORT TEXT:
         
         # Build improved, data-driven prompt
         prompt = f"""
-You are an expert financial analyst. Using the following structured JSON data for {company_name}, generate a comprehensive, professional financial analysis report. Use actual numbers and facts from the data. Do NOT use generic templates or boilerplate. If a field is missing, skip it.
+You are an expert financial analyst. Explain the following structured JSON data for {company_name} in a comprehensive, professional financial analysis report. Use actual numbers and facts from the data. Do NOT use generic templates or boilerplate. If a field is missing, skip it.
+
+ARITHMETIC BOUNDARY: `deterministic_calculations`, lead scores, ranks, forecast
+inputs, validation metrics, and confidence-gate decisions were calculated by
+Python and are authoritative. Only explain or restate those supplied results.
+Never calculate, recompute, estimate, rank, or correct any number. Never invent
+a derived metric when it is absent.
 
 ## JSON Data (for reference):
 ```
 {financial_data}
 ```
+
+## Forecasting Assessment (for reference):
+```json
+{json.dumps(predictions, indent=2, default=str)}
+```
+
+Treat `analysis_mode` as authoritative. When it is `scenario_projection`, describe
+the paths as conditional illustrations, not forecasts or probability-weighted
+outcomes. Do not invent confidence intervals, probabilities, benchmark data, or a
+single predicted growth rate. When it is `forecast`, report only the supplied
+forecast values and validation evidence.
 
 ## Required Sections:
 1. **Executive Summary** (2-3 concise, business-style paragraphs)
@@ -636,7 +595,7 @@ You are an expert financial analyst. Using the following structured JSON data fo
    - Use clear, non-generic language and cite specific numbers
 2. **Financial Performance Analysis**
 3. **Key Metrics Interpretation**
-4. **Growth Predictions and Forecast**
+4. **Forecasting Assessment or Scenario Projection**
 5. **Risk Assessment**
 6. **Performance Evaluation** (if data available)
 7. **Market Position** (if data available)
@@ -773,196 +732,109 @@ Generate the report now:
         predictions: Dict[str, Any]
     ) -> str:
         """
-        Generate a basic report when Gemini API is unavailable
-        Uses templates and available data to create a comprehensive report
+        Generate an evidence-aware report when NVIDIA NIM is unavailable.
         """
         from datetime import datetime
-        
-        # Extract key metrics
-        revenue = financial_data.get('revenue', 0)
-        net_income = financial_data.get('net_income', 0)
-        growth_rate = predictions.get('predicted_growth_rate', 0)
-        
-        # Get enhanced features if available
-        sales_forecast = predictions.get('sales_forecast', {})
-        scenarios = predictions.get('scenario_analysis', {})
-        risk_metrics = predictions.get('risk_assessment', {})
-        performance = predictions.get('performance_metrics', {})
-        industry_comp = predictions.get('industry_comparison', {})
-        
-        # Build report sections
+
+        def current_amount(value: Any) -> float:
+            if isinstance(value, dict):
+                for key in ("current", "current_year", "value", "amount"):
+                    if key in value:
+                        value = value[key]
+                        break
+                else:
+                    return 0.0
+            try:
+                return float(value or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        revenue = current_amount(financial_data.get("revenue", 0))
+        net_income = current_amount(financial_data.get("net_income", 0))
+        profit_margin = (net_income / revenue * 100) if revenue else None
+        analysis_mode = predictions.get("analysis_mode")
+        data_points = predictions.get("data_points", 0)
+        data_frequency = predictions.get("data_frequency", "unknown")
+
         report = f"""# Financial Analysis Report: {company_name}
 
 **Generated:** {datetime.now().strftime('%B %d, %Y')}  
-**Status:** Automated Report (Gemini AI unavailable)
+**Status:** Automated Report (NVIDIA NIM unavailable)
 
 ---
 
 ## Executive Summary
 
-{company_name} demonstrates {"strong" if growth_rate > 15 else "moderate" if growth_rate > 5 else "stable"} financial performance with a current revenue of ${revenue:,.0f} and net income of ${net_income:,.0f}. Our ML-powered analysis projects a growth rate of **{growth_rate:.2f}%** for the coming year.
+This fallback report summarizes the supplied financial data for {company_name}. Current revenue is ${revenue:,.0f} and net income is ${net_income:,.0f}. Forecasting language below follows the evidence status returned by the forecasting service.
 
 ### Key Highlights
 
 - **Current Revenue:** ${revenue:,.0f}
 - **Net Income:** ${net_income:,.0f}
-- **Projected Growth Rate:** {growth_rate:.2f}%
-- **Profit Margin:** {(net_income/revenue*100):.2f}%
+- **Profit Margin:** {f'{profit_margin:.2f}%' if profit_margin is not None else 'Not available'}
 
 ---
 
-## Financial Performance Analysis
-
-### Revenue Growth Trajectory
-
-Based on historical data and advanced ML models (Linear Regression, Random Forest, Gradient Boosting), we project a **{growth_rate:.2f}% growth rate** for {company_name}.
+## Forecasting Assessment
 
 """
 
-        # Add sales forecast if available
-        if sales_forecast and sales_forecast.get('forecast'):
-            report += "### Multi-Year Sales Forecast\n\n"
-            report += "| Year | Projected Revenue | Growth Rate |\n"
-            report += "|------|------------------|-------------|\n"
-            
-            for year_data in sales_forecast['forecast'][:5]:
-                year = year_data.get('year', 'N/A')
-                projected = year_data.get('projected_sales', 0)
-                growth = year_data.get('growth_rate', growth_rate)
-                report += f"| {year} | ${projected:,.0f} | {growth:.2f}% |\n"
-            
+        if analysis_mode == "scenario_projection":
+            report += (
+                f"The available {data_points} {data_frequency} revenue periods do not "
+                "support labeling the result as a forecast. The following paths are "
+                "conditional illustrations and have no assigned probabilities.\n\n"
+            )
+            for scenario in predictions.get("scenarios", []):
+                name = str(scenario.get("name", "scenario")).title()
+                rate = scenario.get("growth_rate")
+                rate_text = f"{rate:.2f}% per period" if isinstance(rate, (int, float)) else "rate unavailable"
+                report += f"### {name} path ({rate_text})\n\n"
+                for point in scenario.get("projections", []):
+                    value = current_amount(point.get("value", 0))
+                    report += f"- {point.get('period', 'Next period')}: {value:,.2f}\n"
+                report += "\n"
+        elif analysis_mode == "forecast" and predictions.get("forecast"):
+            selected_model = str(predictions.get("selected_model", "validated method")).replace("_", " ")
+            report += (
+                f"A {selected_model} forecast is shown because it beat the naive baseline "
+                "in walk-forward validation.\n\n"
+            )
+            report += "| Period | Forecast value | Period growth |\n"
+            report += "|--------|----------------|---------------|\n"
+            for point in predictions["forecast"]:
+                value = current_amount(point.get("value", 0))
+                growth = point.get("growth_rate")
+                growth_text = f"{growth:.2f}%" if isinstance(growth, (int, float)) else "N/A"
+                report += f"| {point.get('period', 'Next period')} | {value:,.2f} | {growth_text} |\n"
             report += "\n"
-        
-        # Add scenario analysis if available
-        if scenarios and scenarios.get('scenarios'):
-            report += "### Scenario Analysis\n\n"
-            report += "Our Monte Carlo simulation (1,000 iterations) provides the following scenarios:\n\n"
-            
-            for scenario in scenarios['scenarios']:
-                scenario_type = scenario.get('scenario', 'Unknown')
-                growth = scenario.get('growth_rate', 0)
-                probability = scenario.get('probability', 0)
-                report += f"- **{scenario_type} Case:** {growth:.2f}% growth (Probability: {probability:.0f}%)\n"
-            
+        else:
+            report += "No forecasting assessment is available for this report.\n\n"
+
+        warnings = predictions.get("warnings", [])
+        assumptions = predictions.get("assumptions", [])
+        if warnings:
+            report += "### Warnings\n\n"
+            report += "".join(f"- {warning}\n" for warning in warnings)
             report += "\n"
-        
-        # Add risk assessment if available
-        if risk_metrics:
-            report += "### Risk Assessment\n\n"
-            
-            risk_level = risk_metrics.get('risk_level', 'Unknown')
-            risk_score = risk_metrics.get('risk_score', 0)
-            health_score = risk_metrics.get('financial_health_score', 0)
-            
-            report += f"- **Risk Level:** {risk_level}\n"
-            report += f"- **Risk Score:** {risk_score}/100\n"
-            report += f"- **Financial Health:** {health_score}/100\n"
-            
-            if risk_metrics.get('value_at_risk_95'):
-                var = risk_metrics['value_at_risk_95']
-                report += f"- **Value at Risk (95%):** ${var:,.0f}\n"
-            
+        if assumptions:
+            report += "### Assumptions\n\n"
+            report += "".join(f"- {assumption}\n" for assumption in assumptions)
             report += "\n"
-        
-        # Add performance metrics if available
-        if performance:
-            report += "### Performance Metrics\n\n"
-            
-            if performance.get('historical_cagr'):
-                report += f"- **Historical CAGR:** {performance['historical_cagr']:.2f}%\n"
-            if performance.get('projected_cagr_3y'):
-                report += f"- **Projected 3-Year CAGR:** {performance['projected_cagr_3y']:.2f}%\n"
-            if performance.get('roic'):
-                report += f"- **Return on Invested Capital (ROIC):** {performance['roic']:.2f}%\n"
-            if performance.get('roa'):
-                report += f"- **Return on Assets (ROA):** {performance['roa']:.2f}%\n"
-            if performance.get('efficiency_score'):
-                report += f"- **Efficiency Score:** {performance['efficiency_score']}/100\n"
-            
-            report += "\n"
-        
-        # Add industry comparison if available
-        if industry_comp:
-            report += "### Industry Position\n\n"
-            
-            position = industry_comp.get('competitive_position', 'N/A')
-            report += f"{company_name} holds a **{position}** position in its industry.\n\n"
-            
-            if industry_comp.get('outperforming_metrics'):
-                count = industry_comp['outperforming_metrics']
-                total = industry_comp.get('total_metrics', 4)
-                report += f"- Outperforming on {count}/{total} key metrics\n"
-            
-            report += "\n"
-        
-        # Add market conditions
-        market_conditions = predictions.get('market_conditions', {})
-        if market_conditions:
-            report += "### Market Conditions\n\n"
-            
-            phase = market_conditions.get('market_phase', 'N/A')
-            outlook = market_conditions.get('outlook', 'N/A')
-            
-            report += f"- **Current Phase:** {phase}\n"
-            report += f"- **Outlook:** {outlook}\n\n"
-        
-        # Add recommendations
-        recommendations = predictions.get('investment_recommendations', [])
-        if recommendations:
-            report += "## Investment Recommendations\n\n"
-            
-            if isinstance(recommendations, list):
-                for i, rec in enumerate(recommendations[:5], 1):
-                    if isinstance(rec, dict):
-                        rec_type = rec.get('type', 'General')
-                        category = rec.get('category', '')
-                        recommendation = rec.get('recommendation', '')
-                        impact = rec.get('impact', '')
-                        
-                        report += f"### {i}. {rec_type}\n\n"
-                        if category:
-                            report += f"**Category:** {category}\n\n"
-                        if recommendation:
-                            report += f"{recommendation}\n\n"
-                        if impact:
-                            report += f"**Expected Impact:** {impact}\n\n"
-                    else:
-                        report += f"{i}. {rec}\n"
-            
-            report += "\n"
-        
-        # Add conclusion
+
         report += """---
 
 ## Conclusion
 
-This automated analysis provides a comprehensive overview of the company's financial position and future prospects. The projections are based on ensemble machine learning models and statistical analysis of historical data.
+Use the supplied financial observations together with the forecasting assessment's warnings and assumptions. Scenario paths are not predictions, assigned probabilities, or investment advice.
 
-### Key Takeaways
-
-"""
-        
-        if growth_rate > 15:
-            report += "- Strong growth trajectory indicating robust business expansion\n"
-        elif growth_rate > 5:
-            report += "- Steady growth trajectory indicating stable business performance\n"
-        else:
-            report += "- Conservative growth trajectory suggesting market maturity\n"
-        
-        if risk_metrics and risk_metrics.get('risk_level', '').lower() == 'low':
-            report += "- Low risk profile provides favorable conditions for investment\n"
-        
-        if performance and performance.get('efficiency_score', 0) > 80:
-            report += "- High efficiency score demonstrates strong operational excellence\n"
-        
-        report += """
 ---
 
-**Disclaimer:** This report was automatically generated using machine learning algorithms. While our models are highly accurate, all investment decisions should be made in consultation with qualified financial advisors. Past performance does not guarantee future results.
+**Disclaimer:** This automated report is informational only. Review the source financial statements and consult qualified professionals before making financial decisions. Past performance does not guarantee future results.
 
-**Data Sources:** Company financial statements, market data, and proprietary ML models.
+**Data Sources:** Supplied company financial statements.
 
-**Methodology:** Ensemble ML (Linear Regression, Random Forest, Gradient Boosting), Monte Carlo Simulation (1,000 iterations), Statistical Analysis.
+**Methodology:** Evidence-gated forecasting with walk-forward validation against a naive baseline, or conditional scenario projection when the evidence threshold is not met.
 """
         
         return report
@@ -975,7 +847,7 @@ This automated analysis provides a comprehensive overview of the company's finan
         report_id: int
     ) -> List[str]:
         """
-        Generate intelligent visualizations using Gemini AI
+        Generate intelligent visualizations using NVIDIA NIM
         
         Args:
             financial_data: Complete financial data dictionary
@@ -995,13 +867,13 @@ This automated analysis provides a comprehensive overview of the company's finan
         from pathlib import Path
         
         try:
-            print(f"  🎨 Asking Gemini AI for visualization suggestions...")
+            print(f"  🎨 Asking NVIDIA NIM for visualization suggestions...")
             
-            # Build the prompt for Gemini
+            # Build the prompt for NVIDIA NIM.
             viz_prompt = self._build_visualization_prompt(financial_data, predictions, company_name)
             
             try:
-                # Ask Gemini for visualization suggestions
+                # Ask NVIDIA NIM for visualization suggestions.
                 response = self.model.generate_content(
                     viz_prompt,
                     generation_config={
@@ -1012,10 +884,10 @@ This automated analysis provides a comprehensive overview of the company's finan
                 
                 # Parse the response to get chart specifications
                 chart_specs = self._parse_visualization_response(response.text)
-                print(f"  ✅ Gemini suggested {len(chart_specs)} visualizations")
+                print(f"  ✅ NVIDIA NIM suggested {len(chart_specs)} visualizations")
                 
             except Exception as e:
-                print(f"  ⚠️  Gemini visualization request failed: {str(e)}")
+                print(f"  ⚠️  NVIDIA NIM visualization request failed: {str(e)}")
                 print(f"  📊 Using fallback visualizations...")
                 chart_specs = self._generate_fallback_chart_specs(financial_data, predictions, company_name)
         except Exception as e:
@@ -1053,7 +925,7 @@ This automated analysis provides a comprehensive overview of the company's finan
         predictions: Dict[str, Any],
         company_name: str
     ) -> str:
-        """Build a comprehensive prompt for Gemini to suggest visualizations"""
+        """Build a comprehensive prompt for NVIDIA NIM to suggest visualizations."""
         
         prompt = f"""You are a data visualization expert analyzing financial data for {company_name}.
 
@@ -1102,48 +974,19 @@ This automated analysis provides a comprehensive overview of the company's finan
                     if isinstance(ta_val, dict):
                         prompt += f"\n- Total Assets: {ta_val.get('current_year', 'N/A')}"
         
-        # Add prediction data
+        # Add the evidence-gated forecasting contract verbatim.
         prompt += f"""
 
-## ML Predictions:
-- Projected Growth Rate: {predictions.get('growth_rate', 'N/A')}%
-- Confidence Interval: {predictions.get('confidence_interval', {})}
+## Forecasting Assessment:
+```json
+{json.dumps(predictions, indent=2, default=str)}
+```
+
+If `analysis_mode` is `scenario_projection`, label every related chart as a
+conditional scenario visualization. Do not add probabilities, confidence
+intervals, or a single predicted growth rate. If it is `forecast`, chart only
+the supplied forecast values.
 """
-        
-        # Handle sales_forecast (could be list or dict)
-        if predictions.get('sales_forecast'):
-            sales_forecast = predictions['sales_forecast']
-            if isinstance(sales_forecast, list):
-                forecast_count = len(sales_forecast)
-            elif isinstance(sales_forecast, dict):
-                forecast_count = len(sales_forecast.get('forecast', []))
-            else:
-                forecast_count = 0
-            
-            if forecast_count > 0:
-                prompt += f"- Sales Forecast: {forecast_count} years available\n"
-        
-        # Handle scenarios (could be dict or nested dict)
-        scenarios_data = predictions.get('scenarios', predictions.get('scenario_analysis'))
-        if scenarios_data:
-            if isinstance(scenarios_data, dict):
-                if 'scenarios' in scenarios_data:
-                    scenario_count = len(scenarios_data['scenarios'])
-                else:
-                    scenario_count = len(scenarios_data)
-            elif isinstance(scenarios_data, list):
-                scenario_count = len(scenarios_data)
-            else:
-                scenario_count = 0
-            
-            if scenario_count > 0:
-                prompt += f"- Scenario Analysis: {scenario_count} scenarios (Best/Base/Worst case)\n"
-        
-        # Handle risk assessment
-        risk_data = predictions.get('risk_metrics', predictions.get('risk_assessment'))
-        if risk_data:
-            prompt += f"- Risk Level: {risk_data.get('risk_level', 'N/A')}\n"
-            prompt += f"- Financial Health Score: {risk_data.get('financial_health_score', 'N/A')}/100\n"
         
         prompt += """
 
@@ -1186,7 +1029,7 @@ IMPORTANT:
         return prompt
     
     def _parse_visualization_response(self, response_text: str) -> List[Dict[str, Any]]:
-        """Parse Gemini's visualization suggestions from JSON response"""
+        """Parse NVIDIA NIM visualization suggestions from JSON response."""
         
         try:
             # Remove markdown code blocks if present
@@ -1206,7 +1049,7 @@ IMPORTANT:
             return chart_specs
             
         except Exception as e:
-            print(f"  ⚠️  Failed to parse Gemini response: {str(e)}")
+            print(f"  ⚠️  Failed to parse NVIDIA NIM response: {str(e)}")
             return []
     
     def _generate_chart(
@@ -1351,7 +1194,7 @@ IMPORTANT:
         predictions: Dict[str, Any],
         company_name: str
     ) -> List[Dict[str, Any]]:
-        """Generate basic fallback chart specifications if Gemini fails"""
+        """Generate basic fallback chart specifications if NVIDIA NIM fails."""
         
         specs = []
         
@@ -1359,82 +1202,42 @@ IMPORTANT:
         if isinstance(financial_data, list):
             financial_data = financial_data[0] if financial_data else {}
         
-        # Chart 1: Revenue Growth - check different possible structures
-        sales_forecast_data = None
-        if 'sales_forecast' in predictions:
-            sales_forecast_data = predictions['sales_forecast']
-            # Handle both list and dict formats
-            if isinstance(sales_forecast_data, dict):
-                forecast_list = sales_forecast_data.get('forecast', [])
-            elif isinstance(sales_forecast_data, list):
-                forecast_list = sales_forecast_data
-            else:
-                forecast_list = []
-            
+        # Chart 1: validated revenue forecast, when one exists.
+        if predictions.get("analysis_mode") == "forecast":
+            forecast_list = predictions.get("forecast", [])
             if forecast_list:
-                forecast_list = forecast_list[:5]  # First 5 years
                 specs.append({
                     "chart_type": "bar",
-                    "title": f"{company_name} - Revenue Forecast",
+                    "title": f"{company_name} - Validated Revenue Forecast",
                     "data": {
-                        "labels": [str(f.get('year', '')) for f in forecast_list],
-                        "values": [f.get('predicted_revenue', f.get('projected_sales', 0)) for f in forecast_list]
+                        "labels": [str(point.get("period", "")) for point in forecast_list],
+                        "values": [point.get("value", 0) for point in forecast_list],
                     },
-                    "x_label": "Year",
-                    "y_label": "Revenue ($)",
-                    "insights": "Revenue growth projection based on ML models"
+                    "x_label": "Period",
+                    "y_label": "Revenue",
+                    "insights": "Forecast values from a method that beat the naive baseline in walk-forward validation",
                 })
-        
-        # Chart 2: Scenario Analysis
-        scenarios_data = predictions.get('scenarios', predictions.get('scenario_analysis', {}))
-        if scenarios_data:
-            # Handle dict format (scenario_name: {data})
-            if isinstance(scenarios_data, dict):
-                if 'scenarios' in scenarios_data:  # Nested structure
-                    scenario_list = scenarios_data['scenarios']
-                else:  # Direct format
-                    scenario_list = [
-                        {"scenario": k.replace('_', ' ').title(), "growth_rate": v.get('growth_rate', 0)}
-                        for k, v in scenarios_data.items()
-                    ]
-            elif isinstance(scenarios_data, list):
-                scenario_list = scenarios_data
-            else:
-                scenario_list = []
-            
+
+        # Chart 2: conditional scenario rates, never probability-weighted.
+        if predictions.get("analysis_mode") == "scenario_projection":
+            scenario_list = predictions.get("scenarios", [])
             if scenario_list:
                 specs.append({
                     "chart_type": "horizontal_bar",
-                    "title": "Growth Scenarios",
+                    "title": "Conditional Revenue Scenario Rates",
                     "data": {
-                        "labels": [s.get('scenario', '') for s in scenario_list],
-                        "values": [s.get('growth_rate', 0) for s in scenario_list]
+                        "labels": [str(s.get("name", "scenario")).title() for s in scenario_list],
+                        "values": [s.get("growth_rate", 0) for s in scenario_list],
                     },
                     "x_label": "Growth Rate (%)",
                     "y_label": "Scenario",
-                    "insights": "Best/Base/Worst case growth scenarios"
-                })
-        
-        # Chart 3: Risk Assessment
-        risk_data = predictions.get('risk_metrics', predictions.get('risk_assessment', {}))
-        if risk_data:
-            financial_health = risk_data.get('financial_health_score', 0)
-            if financial_health > 0:
-                specs.append({
-                    "chart_type": "pie",
-                    "title": "Financial Health Breakdown",
-                    "data": {
-                        "labels": ["Health Score", "Risk Factor"],
-                        "values": [
-                            financial_health,
-                            100 - financial_health
-                        ]
-                    },
-                    "insights": f"Overall financial health: {risk_data.get('risk_level', 'N/A')}"
+                    "insights": "Conditional paths derived from observed history; no probabilities are assigned",
                 })
         
         return specs
 
 
-# Singleton instance for easy import
-gemini_client = GeminiClient()
+# Compatibility aliases keep older imports stable during rollout.
+GeminiClient = NIMFinancialClient
+nim_financial_client = NIMFinancialClient()
+gemini_client = nim_financial_client

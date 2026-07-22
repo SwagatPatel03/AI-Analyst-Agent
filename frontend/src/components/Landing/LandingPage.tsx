@@ -27,7 +27,7 @@ const LandingPage: React.FC = () => {
             
             <p className="hero-description">
               Upload your financial reports and let our AI analyst generate comprehensive insights, 
-              predictions, and professional reports in seconds. Make data-driven decisions with confidence.
+              evidence-aware forecasting assessments, and professional reports for review.
             </p>
             
             <div className="hero-buttons">
@@ -40,22 +40,6 @@ const LandingPage: React.FC = () => {
               </Link>
             </div>
 
-            <div className="hero-stats">
-              <div className="stat-item">
-                <div className="stat-number">99.5%</div>
-                <div className="stat-label">Accuracy</div>
-              </div>
-              <div className="stat-divider"></div>
-              <div className="stat-item">
-                <div className="stat-number">&lt;60s</div>
-                <div className="stat-label">Analysis Time</div>
-              </div>
-              <div className="stat-divider"></div>
-              <div className="stat-item">
-                <div className="stat-number">24/7</div>
-                <div className="stat-label">Availability</div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -64,7 +48,7 @@ const LandingPage: React.FC = () => {
           <div className="section-header">
             <h2 className="section-title">Powerful Features</h2>
             <p className="section-description">
-              Everything you need to analyze, predict, and report on financial data
+              Everything you need to analyze, evaluate, and report on financial data
             </p>
           </div>
 
@@ -83,9 +67,9 @@ const LandingPage: React.FC = () => {
               <div className="feature-icon feature-icon-purple">
                 <TrendingUp />
               </div>
-              <h3 className="feature-title">ML Predictions</h3>
+              <h3 className="feature-title">Evidence-Gated Forecasting</h3>
               <p className="feature-description">
-                Advanced machine learning models predict revenue, profit, and cash flow trends
+                Revenue history is validated before a forecast is shown; otherwise, you receive clearly labeled scenarios
               </p>
             </div>
 
@@ -113,9 +97,9 @@ const LandingPage: React.FC = () => {
               <div className="feature-icon feature-icon-yellow">
                 <Zap />
               </div>
-              <h3 className="feature-title">Code Agent</h3>
+              <h3 className="feature-title">Analysis Agent</h3>
               <p className="feature-description">
-                AI agent generates and executes custom analysis code on your financial data
+                AI agent routes requests through validated, backend-run analytical tools
               </p>
             </div>
 
@@ -163,7 +147,7 @@ const LandingPage: React.FC = () => {
               </div>
               <h3 className="step-title">AI Analysis</h3>
               <p className="step-description">
-                Our AI analyzes your data and generates predictions and insights
+                Our AI analyzes your data and separates validated forecasts from conditional scenarios
               </p>
             </div>
 
@@ -192,15 +176,15 @@ const LandingPage: React.FC = () => {
             </div>
             <h2 className="cta-title">Ready to Transform Your Financial Analysis?</h2>
             <p className="cta-description">
-              Join thousands of analysts who trust Finalyst for their financial intelligence needs
+              Review extracted financials, forecasting evidence, and generated reports in one workspace
             </p>
             <div className="cta-buttons">
               <Link to="/register" className="btn-cta-primary">
-                <span>Start Free Trial</span>
+                <span>Create Account</span>
                 <ArrowRight className="btn-icon" />
               </Link>
               <Link to="/login" className="btn-cta-secondary">
-                <span>View Demo</span>
+                <span>Sign In</span>
               </Link>
             </div>
           </div>

@@ -8,14 +8,14 @@ import json
 import pandas as pd
 from pathlib import Path
 from typing import Dict, List, Optional
-from app.utils.groq_client import GroqClient
+from app.utils.nim_client import NIMClient
 
 
 class DepartmentLeadExtractor:
-    """Extract department-wise leads from Excel files using Groq LLM"""
+    """Extract department-wise leads from Excel files using NVIDIA NIM."""
     
     def __init__(self):
-        self.groq_client = GroqClient()
+        self.nim_client = NIMClient()
     
     def extract_leads_from_excel(self, excel_path: str) -> Dict:
         """
@@ -38,7 +38,7 @@ class DepartmentLeadExtractor:
         excel_text = self._excel_to_text(excel_data)
         
         # Extract leads using LLM
-        print("🤖 Analyzing with Groq LLM...")
+        print("🤖 Analyzing with NVIDIA NIM...")
         leads = self._extract_leads_with_llm(excel_text)
         
         return leads
@@ -76,12 +76,12 @@ class DepartmentLeadExtractor:
         return "\n".join(text_parts)
     
     def _extract_leads_with_llm(self, excel_text: str) -> Dict:
-        """Use Groq LLM to extract department-wise leads"""
+        """Use NVIDIA NIM to extract department-wise leads."""
         
         system_prompt = """You are a business analyst analyzing department data from an Excel file.
 
 Your task is to extract department-wise leads focusing on:
-1. Growth indicators (revenue growth, expansion, new projects)
+1. Explicitly reported growth indicators (revenue growth, expansion, new projects)
 2. Status updates (ongoing work, completed tasks, milestones)
 3. Work progress (performance metrics, achievements, challenges)
 
@@ -110,6 +110,8 @@ Return your analysis as a JSON object with this structure:
 }
 
 If no clear departments are found, analyze the data as a single "General" department.
+Do not calculate, estimate, score, compare, or rank numeric results. Only explain
+values and status labels explicitly present in the supplied data.
 Return ONLY the JSON object, no other text."""
 
         user_prompt = f"""Analyze this Excel data and extract department-wise leads:
@@ -119,7 +121,7 @@ Return ONLY the JSON object, no other text."""
 Remember to focus on growth indicators, status, and work progress for each department."""
 
         try:
-            response = self.groq_client.chat_completion(
+            response = self.nim_client.chat_completion(
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}

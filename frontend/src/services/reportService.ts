@@ -1,10 +1,10 @@
-import type { AgenticAnalysisResult, ChatMessage, LeadAnalysis, Predictions, Report } from '../types';
+import type { AgenticAnalysisResult, ChatMessage, LeadAnalysis, Predictions, ProcessingJob, Report, ReportUploadResponse } from '../types';
 import api from './api';
 
 export const reportService = {
   // ==================== UPLOAD ENDPOINTS ====================
   
-  uploadReport: async (file: File, companyName: string, reportYear?: number): Promise<unknown> => {
+  uploadReport: async (file: File, companyName: string, reportYear?: number): Promise<ReportUploadResponse> => {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('company_name', companyName);
@@ -37,11 +37,39 @@ export const reportService = {
     return response.data;
   },
 
-  getVisualizationFile: async (filePath: string): Promise<string> => {
-    const response = await api.get(`/analysis/visualization/file`, {
-      params: { file_path: filePath },
-    });
+  getArtifact: async (artifactUrl: string): Promise<Blob> => {
+    if (!/^\/artifacts\/[0-9a-f-]{36}$/.test(artifactUrl)) {
+      throw new Error('Invalid artifact URL');
+    }
+    const response = await api.get(artifactUrl, { responseType: 'blob' });
     return response.data;
+  },
+
+  getJob: async (jobId: string): Promise<ProcessingJob> => {
+    const response = await api.get(`/jobs/${jobId}`);
+    return response.data;
+  },
+
+  waitForJob: async (
+    jobId: string,
+    onUpdate?: (job: ProcessingJob) => void,
+    pollIntervalMs: number = 1500,
+    timeoutMs: number = 30 * 60 * 1000,
+  ): Promise<ProcessingJob> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const response = await api.get(`/jobs/${jobId}`);
+      const job = response.data as ProcessingJob;
+      onUpdate?.(job);
+      if (job.status === 'completed') {
+        return job;
+      }
+      if (job.status === 'failed') {
+        throw new Error(job.error_message || 'Report processing failed');
+      }
+      await new Promise(resolve => window.setTimeout(resolve, pollIntervalMs));
+    }
+    throw new Error('Report processing timed out');
   },
 
   downloadExcel: async (reportId: number): Promise<Blob> => {
@@ -178,11 +206,6 @@ export const reportService = {
   
   agenticAnalysis: async (reportId: number, query: string): Promise<AgenticAnalysisResult> => {
     const response = await api.post(`/chatbot/agent/analyze/${reportId}`, { query });
-    return response.data;
-  },
-
-  executeCustomCode: async (reportId: number, code: string): Promise<unknown> => {
-    const response = await api.post(`/chatbot/agent/execute-code/${reportId}`, { code });
     return response.data;
   },
 

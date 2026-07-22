@@ -1,4 +1,4 @@
-import { AlertCircle, Bot, CheckCircle, Code, Loader, PlayCircle, Sparkles, TrendingUp, Zap } from 'lucide-react';
+import { AlertCircle, Bot, CheckCircle, Loader, PlayCircle, Sparkles, TrendingUp, Wrench, Zap } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { useParams } from 'react-router-dom';
@@ -12,7 +12,7 @@ import ReportLayout from './ReportLayout';
 interface Analysis {
   id: string;
   query: string;
-  code: string;
+  toolCall: string;
   result: string;
   explanation: string;
   timestamp: Date;
@@ -49,9 +49,9 @@ const AgentPage: React.FC = () => {
         {
           id: '1',
           query: '',
-          code: '',
+          toolCall: '',
           result: '',
-          explanation: `Welcome to the AI Agent! I can generate and execute Python code to perform deep financial analysis on ${report.company_name}'s data. Ask me to calculate metrics, create visualizations, or run custom analysis.`,
+          explanation: `Welcome to the AI Agent! I use a fixed set of validated analytical tools to analyze ${report.company_name}'s data. Calculations and chart preparation run in the backend.`,
           timestamp: new Date(),
           status: 'success',
         },
@@ -99,7 +99,7 @@ const AgentPage: React.FC = () => {
     const userAnalysis: Analysis = {
       id: Date.now().toString(),
       query: inputQuery.trim(),
-      code: '',
+      toolCall: '',
       result: '',
       explanation: '',
       timestamp: new Date(),
@@ -113,12 +113,15 @@ const AgentPage: React.FC = () => {
 
     try {
       const response = await agentService.analyzeWithAgent(parseInt(reportId), inputQuery.trim());
+      if (!response.success) {
+        throw new Error(response.error || 'The analytical tool could not complete the request.');
+      }
       
       const completedAnalysis: Analysis = {
         id: userAnalysis.id,
         query: inputQuery.trim(),
-        code: response.generated_code || '',
-        result: JSON.stringify(response.execution_result, null, 2),
+        toolCall: response.tool_call ? JSON.stringify(response.tool_call, null, 2) : '',
+        result: response.result ? JSON.stringify(response.result, null, 2) : '',
         explanation: response.explanation || '',
         timestamp: new Date(),
         status: 'success',
@@ -127,12 +130,12 @@ const AgentPage: React.FC = () => {
       setAnalyses(prev => prev.map(a => a.id === userAnalysis.id ? completedAnalysis : a));
     } catch (err) {
       console.error('Analysis error:', err);
-      setError('Failed to execute analysis. Please try again.');
+      setError('Failed to run analysis. Please try again.');
       
       const errorAnalysis: Analysis = {
         id: userAnalysis.id,
         query: inputQuery.trim(),
-        code: '',
+        toolCall: '',
         result: '',
         explanation: "I apologize, but I encountered an error while processing your request. Please try rephrasing your query or try again.",
         timestamp: new Date(),
@@ -195,7 +198,7 @@ const AgentPage: React.FC = () => {
             <div className="agent-header-text">
               <h2 className="agent-header-title">AI Agent</h2>
               <p className="agent-header-subtitle">
-                Code Generation & Execution
+                Validated Analytical Tools
               </p>
             </div>
           </div>
@@ -253,15 +256,15 @@ const AgentPage: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Generated Code */}
-                    {analysis.code && (
+                    {/* Validated Tool Call */}
+                    {analysis.toolCall && (
                       <div className="code-section">
                         <div className="code-header">
-                          <Code className="code-icon" />
-                          <span>Generated Code</span>
+                          <Wrench className="code-icon" />
+                          <span>Validated Tool Call</span>
                         </div>
                         <pre className="code-block">
-                          <code>{analysis.code}</code>
+                          <code>{analysis.toolCall}</code>
                         </pre>
                       </div>
                     )}

@@ -2,26 +2,107 @@
 Analysis routes
 """
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, status
-from fastapi.responses import FileResponse
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from typing import List
-import json
-import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from app.database import get_db
 from app.services import auth_service
 from app.routes.auth import oauth2_scheme
-from app.services.data_extractor import DataExtractor
-from app.services.excel_generator_v2 import ExcelGeneratorV2
 from app.services.visualization_service import VisualizationService
-from app.services.ml_predictor_enhanced import ml_predictor_enhanced
 from app.schemas.analysis_schema import AnalysisResponse, AnalysisCreate
-from app.models.user import User
 from app.models.report import Report
 from app.models.analysis import Analysis
+from app.models.artifact import Artifact
+from app.config import settings
+from app.services.artifact_service import (
+    FINANCIALS_XLSX,
+    SOURCE_PDF,
+    find_artifact,
+    get_artifact_store,
+    materialize_artifact,
+    upload_report_artifact,
+)
 
 router = APIRouter(prefix="/analysis", tags=["Analysis"])
+artifact_router = APIRouter(tags=["Artifacts"])
+
+
+def _artifact_url(artifact: Artifact) -> str:
+    """Return the API URL without exposing the server-side file path."""
+    return f"/artifacts/{artifact.id}"
+
+
+def _sync_visualization_artifacts(db: Session, analysis: Analysis) -> List[str]:
+    """Upload newly generated charts and return durable authenticated URLs."""
+    visualization_paths = list(analysis.visualizations or [])
+    prefix = f"visualization:{analysis.analysis_type}:"
+    existing = db.query(Artifact).filter(
+        Artifact.report_id == analysis.report_id,
+        Artifact.user_id == analysis.user_id,
+        Artifact.artifact_type.like(f"{prefix}%"),
+    ).all()
+    existing_by_type = {artifact.artifact_type: artifact for artifact in existing}
+    ordered_artifacts = []
+    for index, file_path in enumerate(visualization_paths):
+        artifact_type = f"{prefix}{index}"
+        artifact = existing_by_type.get(artifact_type)
+        if Path(file_path).is_file():
+            safe_name = Path(file_path).name
+            storage_key = (
+                f"users/{analysis.user_id}/reports/{analysis.report_id}/"
+                f"visualizations/{analysis.analysis_type}/{index}-{safe_name}"
+            )
+            artifact = upload_report_artifact(
+                db,
+                analysis.report_id,
+                analysis.user_id,
+                artifact_type,
+                file_path,
+                storage_key=storage_key,
+                content_type="text/html; charset=utf-8",
+            )
+        if artifact:
+            ordered_artifacts.append(artifact)
+
+    keep_types = {artifact.artifact_type for artifact in ordered_artifacts}
+    store = get_artifact_store()
+    for artifact in existing:
+        if artifact.artifact_type not in keep_types:
+            store.delete(artifact.storage_key)
+            db.delete(artifact)
+
+    db.flush()
+    analysis.visualizations = [str(artifact.id) for artifact in ordered_artifacts]
+    return [_artifact_url(artifact) for artifact in ordered_artifacts]
+
+
+@artifact_router.get("/artifacts/{artifact_id}")
+async def serve_artifact(
+    artifact_id: str,
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+):
+    """Compatibility route retained for older router imports."""
+    user = auth_service.get_current_user(db, token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid authentication")
+    artifact = db.query(Artifact).join(
+        Report, Artifact.report_id == Report.id
+    ).filter(
+        Artifact.id == artifact_id,
+        Artifact.user_id == user.id,
+        Report.user_id == user.id,
+    ).first()
+    if not artifact:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+
+    from app.routes.artifacts import serve_artifact as serve_artifact_route
+
+    return await serve_artifact_route(artifact_id=artifact_id, token=token, db=db)
 
 
 @router.post("/extract/{report_id}", response_model=AnalysisResponse)
@@ -50,6 +131,9 @@ async def extract_data(
     
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
+
+    if not find_artifact(db, report.id, current_user.id, SOURCE_PDF):
+        raise HTTPException(status_code=404, detail="Source report artifact not found")
     
     # Create analysis record
     analysis = Analysis(
@@ -60,14 +144,6 @@ async def extract_data(
     db.add(analysis)
     db.commit()
     db.refresh(analysis)
-    
-    # Add background task for data extraction
-    background_tasks.add_task(
-        DataExtractor.process_report,
-        report.file_path,
-        analysis.id,
-        db
-    )
     
     return analysis
 
@@ -104,47 +180,6 @@ async def generate_visualizations(
     # Add background task for visualization
     background_tasks.add_task(
         VisualizationService.generate_charts,
-        analysis.extracted_data,
-        analysis.id,
-        db
-    )
-    
-    return analysis
-
-
-@router.post("/predict/{analysis_id}", response_model=AnalysisResponse)
-async def predict_growth(
-    analysis_id: int,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    token: str = Depends(oauth2_scheme)
-):
-    """
-    Generate ML predictions for growth/sales
-    """
-    # Authenticate user
-    current_user = auth_service.get_current_user(db, token)
-    if not current_user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication"
-        )
-    
-    analysis = db.query(Analysis).filter(
-        Analysis.id == analysis_id,
-        Analysis.user_id == current_user.id
-    ).first()
-    
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    
-    if not analysis.extracted_data:
-        raise HTTPException(status_code=400, detail="No extracted data available")
-    
-    # Add background task for enhanced prediction
-    from app.services.ml_predictor_enhanced import predict_metrics
-    background_tasks.add_task(
-        predict_metrics,
         analysis.extracted_data,
         analysis.id,
         db
@@ -243,8 +278,7 @@ async def generate_report_visualizations_internal(
             detail="Report processing not completed"
         )
     
-    # Check if Excel file exists
-    if not report.excel_path or not os.path.exists(report.excel_path):
+    if not find_artifact(db, report.id, user.id, FINANCIALS_XLSX):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Excel file not found. Please ensure the report has been processed."
@@ -253,11 +287,14 @@ async def generate_report_visualizations_internal(
     try:
         # Generate visualizations from Excel file
         from app.services.visualization_service import VisualizationService
-        viz_service = VisualizationService()
-        visualization_paths = viz_service.generate_all_visualizations_from_excel(
-            report.excel_path, 
-            report_id
-        )
+        output_workspace = TemporaryDirectory(prefix="finalyst-viz-")
+        with materialize_artifact(
+            db, report.id, user.id, FINANCIALS_XLSX, suffix=".xlsx"
+        ) as excel_path:
+            viz_service = VisualizationService(output_dir=output_workspace.name)
+            visualization_paths = viz_service.generate_all_visualizations_from_excel(
+                excel_path, report_id
+            )
         
         # Convert dict to list of paths (frontend expects array)
         viz_list = list(visualization_paths.values()) if isinstance(visualization_paths, dict) else visualization_paths
@@ -282,6 +319,9 @@ async def generate_report_visualizations_internal(
             )
             db.add(analysis)
         
+        db.flush()
+        artifact_urls = _sync_visualization_artifacts(db, analysis)
+        output_workspace.cleanup()
         db.commit()
         db.refresh(analysis)
         
@@ -289,10 +329,11 @@ async def generate_report_visualizations_internal(
             "message": "Visualizations generated successfully",
             "analysis_id": analysis.id,
             "visualization_count": len(viz_list),
-            "visualizations": viz_list
+            "visualizations": artifact_urls
         }
         
     except Exception as e:
+        db.rollback()
         print(f"❌ Error generating visualizations: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -356,71 +397,14 @@ async def get_report_visualizations(
             "visualizations": []
         }
     
-    # Validate that files actually exist on disk
-    valid_visualizations = []
-    for viz_path in analysis.visualizations:
-        if os.path.exists(viz_path):
-            valid_visualizations.append(viz_path)
-        else:
-            print(f"⚠️ Visualization file not found: {viz_path}")
-    
-    # If no valid files exist, return empty list (frontend will show generate button)
-    if not valid_visualizations:
-        print(f"⚠️ No valid visualization files found for report {report_id}")
-        return {
-            "report_id": report_id,
-            "analysis_id": analysis.id,
-            "visualizations": []
-        }
-    
-    # Update database if some files were missing (clean up invalid paths)
-    if len(valid_visualizations) < len(analysis.visualizations):
-        print(f"🧹 Cleaning up {len(analysis.visualizations) - len(valid_visualizations)} invalid paths from database")
-        analysis.visualizations = valid_visualizations
-        db.commit()
-    
+    artifact_urls = _sync_visualization_artifacts(db, analysis)
+    db.commit()
+
     return {
         "report_id": report_id,
         "analysis_id": analysis.id,
-        "visualizations": valid_visualizations
+        "visualizations": artifact_urls
     }
-
-
-@router.get("/visualization/file")
-async def serve_visualization_file(
-    file_path: str,
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-):
-    """
-    Serve a specific visualization HTML file
-    """
-    user = auth_service.get_current_user(db, token)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication"
-        )
-    
-    # Security: ensure file path is within outputs directory
-    normalized_path = os.path.normpath(file_path)
-    if not normalized_path.startswith("outputs\\visualizations") and not normalized_path.startswith("outputs/visualizations"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied: Invalid file path"
-        )
-    
-    if not os.path.exists(file_path):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Visualization file not found"
-        )
-    
-    return FileResponse(
-        file_path,
-        media_type="text/html",
-        filename=os.path.basename(file_path)
-    )
 
 
 @router.get("/excel/{report_id}")
@@ -450,16 +434,16 @@ async def download_excel_report(
             detail="Report not found"
         )
     
-    if not report.excel_path or not os.path.exists(report.excel_path):
+    artifact = find_artifact(db, report.id, user.id, FINANCIALS_XLSX)
+    if not artifact:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Excel file not found"
         )
     
-    return FileResponse(
-        report.excel_path,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename=f"{report.company_name}_financial_data.xlsx"
+    return RedirectResponse(
+        url=f"/artifacts/{artifact.id}",
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
     )
 
 
@@ -498,7 +482,7 @@ async def get_excel_data_structure(
             detail="Report not found"
         )
     
-    if not report.excel_path or not os.path.exists(report.excel_path):
+    if not find_artifact(db, report.id, user.id, FINANCIALS_XLSX):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Excel file not found. Generate visualizations first."
@@ -506,7 +490,10 @@ async def get_excel_data_structure(
     
     try:
         from app.services.custom_visualization_service import custom_viz_service
-        structure = custom_viz_service.get_excel_data_structure(report.excel_path)
+        with materialize_artifact(
+            db, report.id, user.id, FINANCIALS_XLSX, suffix=".xlsx"
+        ) as excel_path:
+            structure = custom_viz_service.get_excel_data_structure(excel_path)
         return structure
     except Exception as e:
         raise HTTPException(
@@ -555,7 +542,7 @@ async def create_custom_visualization(
             detail="Report not found"
         )
     
-    if not report.excel_path or not os.path.exists(report.excel_path):
+    if not find_artifact(db, report.id, user.id, FINANCIALS_XLSX):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Excel file not found. Generate visualizations first."
@@ -563,11 +550,16 @@ async def create_custom_visualization(
     
     try:
         from app.services.custom_visualization_service import custom_viz_service
-        chart_path = custom_viz_service.create_custom_chart(
-            report.excel_path,
-            report_id,
-            chart_config
-        )
+        output_workspace = TemporaryDirectory(prefix="finalyst-custom-viz-")
+        with materialize_artifact(
+            db, report.id, user.id, FINANCIALS_XLSX, suffix=".xlsx"
+        ) as excel_path:
+            chart_path = custom_viz_service.create_custom_chart(
+                excel_path,
+                report_id,
+                chart_config,
+                output_dir=output_workspace.name,
+            )
         
         # Get or create custom visualization analysis record
         analysis = db.query(Analysis).filter(
@@ -596,13 +588,16 @@ async def create_custom_visualization(
             db.add(analysis)
             print(f"✅ Created new custom visualization analysis record")
         
+        db.flush()
+        artifact_urls = _sync_visualization_artifacts(db, analysis)
+        output_workspace.cleanup()
         db.commit()
         db.refresh(analysis)
         
         return {
             "success": True,
-            "chart_path": chart_path,
-            "all_custom_charts": analysis.visualizations,
+            "artifact_url": artifact_urls[-1],
+            "all_custom_charts": artifact_urls,
             "message": "Custom visualization created successfully!"
         }
     except Exception as e:
@@ -649,8 +644,12 @@ async def get_custom_visualizations(
         Analysis.analysis_type == "custom_visualization"
     ).first()
     
+    artifact_urls = _sync_visualization_artifacts(db, analysis) if analysis else []
+    if analysis:
+        db.commit()
+
     return {
-        "custom_visualizations": analysis.visualizations if analysis else [],
-        "count": len(analysis.visualizations) if analysis and analysis.visualizations else 0
+        "custom_visualizations": artifact_urls,
+        "count": len(artifact_urls)
     }
 

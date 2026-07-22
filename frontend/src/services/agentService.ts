@@ -2,21 +2,20 @@ import api from './api';
 
 export interface AgentResponse {
   query: string;
-  generated_code?: string;
-  execution_result?: any;
+  tool_call?: {
+    name: 'calculate_ratio' | 'compare_periods' | 'detect_outliers' | 'rank_segments' | 'create_chart' | 'summarize_trends';
+    arguments: Record<string, unknown>;
+  };
+  result?: unknown;
   explanation?: string;
   success: boolean;
-  retry_count?: number;
+  attempts?: number;
+  error?: string;
 }
 
 const agentService = {
   async analyzeWithAgent(reportId: number, query: string): Promise<AgentResponse> {
     const response = await api.post(`/chatbot/agent/analyze/${reportId}`, { query });
-    return response.data;
-  },
-
-  async executeCode(reportId: number, code: string): Promise<AgentResponse> {
-    const response = await api.post(`/chatbot/agent/execute-code/${reportId}`, { code });
     return response.data;
   }
 };

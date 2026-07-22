@@ -3,6 +3,12 @@ Helper utilities
 """
 from typing import Any, Dict
 import json
+from uuid import uuid4
+
+
+def generate_upload_filename() -> str:
+    """Return an opaque, UUID-only filename for a user upload."""
+    return str(uuid4())
 
 
 def safe_float(value: Any, default: float = 0.0) -> float:

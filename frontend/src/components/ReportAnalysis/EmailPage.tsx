@@ -133,14 +133,6 @@ const EmailPage: React.FC = () => {
     return 'bg-gray-100 text-gray-800';
   };
 
-  const getRecommendationColor = (recommendation: string) => {
-    const lower = recommendation.toLowerCase();
-    if (lower.includes('strong buy') || lower.includes('buy')) return 'rec-buy';
-    if (lower.includes('hold')) return 'rec-hold';
-    if (lower.includes('sell')) return 'rec-sell';
-    return 'rec-neutral';
-  };
-
   if (loading) {
     return (
       <ReportLayout report={report || {} as Report}>
@@ -487,7 +479,7 @@ const EmailPage: React.FC = () => {
               </li>
               <li>
                 <CheckCircle className="feature-icon" />
-                Powered by Groq AI
+                Powered by NVIDIA NIM
               </li>
               <li>
                 <CheckCircle className="feature-icon" />

@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+tests/
+uploads/
+outputs/
+artifact_data/
+.env
+venv/
+.venv/
+*.db
+*.sqlite3

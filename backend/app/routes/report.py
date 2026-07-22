@@ -1,23 +1,34 @@
 """
-Report generation routes - ML predictions, report generation, and email
+Report generation routes - forecasting, report generation, and email
 Complete API endpoints for the entire report workflow
 """
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
 from typing import List, Optional, Dict, Any
 import json
-import os
 import numpy as np
+from tempfile import TemporaryDirectory
 
 from app.database import get_db
 from app.models.report import Report
 from app.models.analysis import Analysis
 from app.routes.auth import oauth2_scheme
 from app.services import auth_service
-from app.services.ml_predictor_enhanced import ml_predictor_enhanced
+from app.services.honest_forecasting import honest_forecaster
 from app.services.report_generator import report_generator
 from app.services.email_service import email_service
+from app.services.artifact_service import (
+    EXTRACTED_JSON,
+    ML_DATA_JSON,
+    REPORT_HTML,
+    REPORT_MARKDOWN,
+    REPORT_PDF,
+    find_artifact,
+    materialize_artifact,
+    upload_report_artifact,
+)
 
 
 def convert_numpy_types(obj):
@@ -61,7 +72,7 @@ class ReportGenerationRequest(BaseModel):
 
 
 # ============================================================================
-# ML PREDICTION ENDPOINTS
+# FORECASTING ENDPOINTS
 # ============================================================================
 
 @router.post("/predict/{report_id}")
@@ -71,21 +82,17 @@ async def generate_predictions(
     db: Session = Depends(get_db)
 ):
     """
-    Generate ML predictions for growth and sales
+    Generate revenue scenarios or an evidence-gated forecast.
     
-    Generates:
-    - Growth rate predictions
-    - Sales forecast (5 years)
-    - Scenario analysis (Best/Base/Worst)
-    - Risk assessment
-    - Performance metrics
-    - Industry comparison
+    Histories shorter than five annual or eight quarterly observations return
+    scenario projections. Longer histories compare naive, drift, and
+    exponential-smoothing methods with walk-forward validation.
     
     Args:
         report_id: ID of the report
         
     Returns:
-        Complete ML predictions dictionary
+        Scenario projection or validated forecast contract
     """
     # Authenticate user
     user = auth_service.get_current_user(db, token)
@@ -113,23 +120,21 @@ async def generate_predictions(
         print(f"🤖 GENERATING PREDICTIONS FOR REPORT {report_id}")
         print(f"{'='*80}")
         
-        # NEW: Use ML-ready JSON if available (preferred for predictions)
-        if report.ml_data_path and os.path.exists(report.ml_data_path):
-            print(f"📂 Loading ML-ready data from: {report.ml_data_path}")
-            with open(report.ml_data_path, 'r') as f:
-                financial_data = json.load(f)
-            print(f"✅ Loaded ML-optimized data")
-        else:
-            # Fallback: Use extracted data
-            print(f"📂 Loading extracted data from: {report.extracted_data_path}")
-            with open(report.extracted_data_path, 'r') as f:
-                data = json.load(f)
-            
-            print(f"🔍 Data structure keys: {list(data.keys())}")
-            
-            # The extracted data IS the financial data (not nested under 'financial_data' key)
-            financial_data = data if isinstance(data, dict) and 'company_name' in data else data.get('financial_data', {})
-            print(f"⚠️ Using fallback extracted data (ML-ready data not available)")
+        prediction_data_type = (
+            ML_DATA_JSON
+            if find_artifact(db, report.id, user.id, ML_DATA_JSON)
+            else EXTRACTED_JSON
+        )
+        with materialize_artifact(
+            db, report.id, user.id, prediction_data_type, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                data = json.load(data_file)
+        financial_data = (
+            data
+            if isinstance(data, dict) and "company_name" in data
+            else data.get("financial_data", {})
+        )
         
         print(f"\n� FINANCIAL DATA SUMMARY:")
         print(f"  • Company: {financial_data.get('company_name', 'N/A')}")
@@ -140,16 +145,11 @@ async def generate_predictions(
         print(f"  • Total Assets: {financial_data.get('total_assets', 'N/A')}")
         print(f"  • Key Metrics: {list(financial_data.get('key_metrics', {}).keys()) if financial_data.get('key_metrics') else 'N/A'}")
         
-        # Generate predictions using the correct method
-        print(f"\n🚀 Calling ML Predictor...")
-        predictions = ml_predictor_enhanced.predict_growth_and_sales(
-            financial_data,
-            report_id,
-            scenarios=True,
-            include_visualizations=True
-        )
+        # Generate data-derived scenarios or an evidence-gated forecast.
+        print("\nEvaluating revenue history...")
+        predictions = honest_forecaster.project(financial_data, report_id)
         
-        print(f"✅ Predictions result: success={predictions.get('success', False)}")
+        print(f"Projection result: success={predictions.get('success', False)}")
         if not predictions.get('success'):
             print(f"❌ Error: {predictions.get('error', 'Unknown error')}")
         print(f"{'='*80}\n")
@@ -179,7 +179,7 @@ async def generate_predictions(
         db.refresh(analysis)
         
         return {
-            "message": "Predictions generated successfully",
+            "message": "Projection analysis generated successfully",
             "report_id": report_id,
             "predictions": predictions
         }
@@ -203,10 +203,10 @@ async def get_predictions(
     db: Session = Depends(get_db)
 ):
     """
-    Get ML predictions for a report
+    Get the saved projection analysis for a report.
     
     Returns:
-        ML predictions dictionary or empty if not generated yet
+        Projection contract or empty if not generated yet
     """
     user = auth_service.get_current_user(db, token)
     if not user:
@@ -261,10 +261,10 @@ async def generate_comprehensive_report(
     db: Session = Depends(get_db)
 ):
     """
-    Generate comprehensive AI-powered report using Gemini
+    Generate comprehensive AI-powered report using NVIDIA NIM
     
     Features:
-    - Gemini AI analysis
+    - NVIDIA NIM analysis
     - Professional HTML/PDF output
     - Embedded visualizations
     - Executive summary
@@ -299,8 +299,11 @@ async def generate_comprehensive_report(
     
     # Load financial data
     try:
-        with open(report.extracted_data_path, 'r') as f:
-            data = json.load(f)
+        with materialize_artifact(
+            db, report.id, user.id, EXTRACTED_JSON, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                data = json.load(data_file)
         # Use the full JSON if 'financial_data' key is missing
         if 'financial_data' in data and isinstance(data['financial_data'], dict):
             financial_data = data['financial_data']
@@ -321,14 +324,27 @@ async def generate_comprehensive_report(
             request = ReportGenerationRequest()
         
         # Generate report (without visualizations in the report content)
-        report_result = report_generator.generate_gemini_report(
-            financial_data=financial_data,
-            predictions=predictions,
-            company_name=report.company_name,
-            report_id=report_id,
-            visualizations=[],  # Don't include visualizations in report
-            generate_pdf=request.generate_pdf
-        )
+        with TemporaryDirectory(prefix="finalyst-report-") as output_dir:
+            report_result = report_generator.generate_nim_report(
+                financial_data=financial_data,
+                predictions=predictions,
+                company_name=report.company_name,
+                report_id=report_id,
+                visualizations=[],
+                generate_pdf=request.generate_pdf,
+                output_dir=output_dir,
+            )
+            generated_artifacts = {}
+            for artifact_type, result_key in (
+                (REPORT_MARKDOWN, "markdown"),
+                (REPORT_HTML, "html"),
+                (REPORT_PDF, "pdf"),
+            ):
+                generated_path = report_result.get(result_key)
+                if generated_path:
+                    generated_artifacts[artifact_type] = upload_report_artifact(
+                        db, report.id, user.id, artifact_type, generated_path
+                    )
         
         # Save report paths to database
         gen_analysis = db.query(Analysis).filter(
@@ -337,8 +353,8 @@ async def generate_comprehensive_report(
             Analysis.analysis_type == "summary"
         ).first()
         
-        new_markdown_path = report_result.get('markdown')
-        print(f"DEBUG GENERATE: New markdown path to save: {new_markdown_path}")
+        markdown_artifact = generated_artifacts.get(REPORT_MARKDOWN)
+        new_markdown_path = markdown_artifact.storage_key if markdown_artifact else None
         
         if gen_analysis:
             # Store markdown path (we can derive HTML/PDF paths from it)
@@ -363,10 +379,9 @@ async def generate_comprehensive_report(
             "message": "Report generated successfully",
             "report_id": report_id,
             "company_name": report.company_name,
-            "report_paths": {
-                "html": report_result.get('html'),
-                "markdown": report_result.get('markdown'),
-                "pdf": report_result.get('pdf')
+            "artifacts": {
+                artifact_type: artifact.id
+                for artifact_type, artifact in generated_artifacts.items()
             },
             "word_count": report_result.get('word_count'),
             "has_visualizations": False
@@ -438,7 +453,8 @@ async def email_report(
         Analysis.analysis_type == "summary"
     ).first()
     
-    if not analysis or not analysis.generated_report_path:
+    report_pdf = find_artifact(db, report.id, user.id, REPORT_PDF)
+    if not analysis or not report_pdf:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Generated report not found. Generate report first using POST /report/generate/{report_id}"
@@ -446,8 +462,11 @@ async def email_report(
     
     # Load financial data
     try:
-        with open(report.extracted_data_path, 'r') as f:
-            data = json.load(f)
+        with materialize_artifact(
+            db, report.id, user.id, EXTRACTED_JSON, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                data = json.load(data_file)
         
         financial_data = data.get('financial_data', {})
         
@@ -461,13 +480,16 @@ async def email_report(
         predictions = pred_analysis.ml_predictions if pred_analysis else {}
         
         # Send report email
-        result = email_service.send_report_email(
-            to_emails=email_request.to_emails,
-            company_name=report.company_name,
-            report_path=analysis.generated_report_path,
-            financial_data=financial_data,
-            predictions=predictions
-        )
+        with materialize_artifact(
+            db, report.id, user.id, REPORT_PDF, suffix=".pdf"
+        ) as report_pdf_path:
+            result = email_service.send_report_email(
+                to_emails=email_request.to_emails,
+                company_name=report.company_name,
+                report_path=report_pdf_path,
+                financial_data=financial_data,
+                predictions=predictions,
+            )
         
         # Send lead analysis if requested
         if email_request.include_lead_analysis and result.get('success'):
@@ -543,8 +565,11 @@ async def generate_leads(
     
     # Load financial data
     try:
-        with open(report.extracted_data_path, 'r') as f:
-            data = json.load(f)
+        with materialize_artifact(
+            db, report.id, user.id, EXTRACTED_JSON, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                data = json.load(data_file)
         
         financial_data = data.get('financial_data', {})
         
@@ -636,13 +661,13 @@ async def get_report_status(
         Analysis.analysis_type == "summary"
     ).first()
     
-    has_report = generated_report is not None and generated_report.generated_report_path is not None
+    has_report = find_artifact(db, report.id, user.id, REPORT_PDF) is not None
     
     return {
         "report_id": report_id,
         "company_name": report.company_name,
         "status": {
-            "has_extracted_data": os.path.exists(report.extracted_data_path) if report.extracted_data_path else False,
+            "has_extracted_data": find_artifact(db, report.id, user.id, EXTRACTED_JSON) is not None,
             "has_predictions": has_predictions,
             "has_visualizations": has_visualizations,
             "has_generated_report": has_report
@@ -664,7 +689,7 @@ async def get_report_summary(
     Get the generated report summary
     
     Returns:
-        The Gemini-generated report summary as markdown text
+        The NVIDIA NIM-generated report summary as markdown text
     """
     # Authenticate user
     user = auth_service.get_current_user(db, token)
@@ -699,21 +724,22 @@ async def get_report_summary(
             detail="Report summary not generated yet. Please generate report first."
         )
     
-    # Read report content from file
-    if analysis.generated_report_path and os.path.exists(analysis.generated_report_path):
-        with open(analysis.generated_report_path, 'r', encoding='utf-8') as f:
-            report_summary = f.read()
-        
-        return {
-            "report_summary": report_summary,
-            "company_name": report.company_name,
-            "report_year": report.report_year
-        }
-    else:
+    try:
+        with materialize_artifact(
+            db, report.id, user.id, REPORT_MARKDOWN, suffix=".md"
+        ) as markdown_path:
+            with open(markdown_path, "r", encoding="utf-8") as markdown_file:
+                report_summary = markdown_file.read()
+    except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Report summary file not found"
         )
+    return {
+        "report_summary": report_summary,
+        "company_name": report.company_name,
+        "report_year": report.report_year,
+    }
 
 @router.get("/pdf/{report_id}")
 async def download_report_pdf(
@@ -727,8 +753,6 @@ async def download_report_pdf(
     Returns:
         PDF file for download
     """
-    from fastapi.responses import FileResponse
-    
     # Authenticate user
     user = auth_service.get_current_user(db, token)
     if not user:
@@ -762,30 +786,13 @@ async def download_report_pdf(
             detail="Report not generated yet. Please generate report first."
         )
     
-    # Derive PDF path from markdown path
-    pdf_path = None
-    if analysis.generated_report_path:
-        # Convert markdown path to PDF path (handle both forward and back slashes)
-        import os
-        md_path = analysis.generated_report_path
-        print(f"DEBUG: Markdown path from DB: {md_path}")
-        # Replace the directory part
-        md_path = md_path.replace('\\markdown\\', '\\pdf\\').replace('/markdown/', '/pdf/')
-        # Replace the extension
-        pdf_path = md_path.replace('.md', '.pdf')
-        print(f"DEBUG: Derived PDF path: {pdf_path}")
-        print(f"DEBUG: PDF exists: {os.path.exists(pdf_path)}")
-    
-    if not pdf_path or not os.path.exists(pdf_path):
+    artifact = find_artifact(db, report.id, user.id, REPORT_PDF)
+    if not artifact:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="PDF file not found. Report may have been generated without PDF."
         )
-    
-    # Return PDF file
-    filename = f"Financial_Report_{report.company_name.replace(' ', '_')}.pdf"
-    return FileResponse(
-        path=pdf_path,
-        media_type='application/pdf',
-        filename=filename
+    return RedirectResponse(
+        url=f"/artifacts/{artifact.id}",
+        status_code=status.HTTP_307_TEMPORARY_REDIRECT,
     )

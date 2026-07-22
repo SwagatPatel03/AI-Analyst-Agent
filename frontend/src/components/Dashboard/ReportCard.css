@@ -118,7 +118,8 @@
   border-color: rgba(134, 239, 172, 0.3);
 }
 
-.report-card-status.status-processing {
+.report-card-status.status-processing,
+.report-card-status.status-queued {
   background: linear-gradient(135deg, rgba(234, 179, 8, 0.2) 0%, rgba(202, 138, 4, 0.15) 100%);
   color: #fde047;
   border-color: rgba(253, 224, 71, 0.3);

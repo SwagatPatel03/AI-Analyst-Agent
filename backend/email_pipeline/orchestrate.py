@@ -193,8 +193,8 @@ def main():
     args = parser.parse_args()
     
     # Check environment variables
-    if not os.getenv('GROQ_API_KEY'):
-        print("❌ GROQ_API_KEY environment variable not set")
+    if not os.getenv('NIM_API_KEY'):
+        print("❌ NIM_API_KEY environment variable not set")
         return
     
     if not args.preview and not os.getenv('SENDGRID_API_KEY'):

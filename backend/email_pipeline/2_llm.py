@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 from typing import Dict, List
-from groq import Groq
+import httpx
 
 
 class InvestmentLeadExtractor:
@@ -19,11 +19,18 @@ class InvestmentLeadExtractor:
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(exist_ok=True)
         
-        # Initialize Groq client
-        api_key = os.getenv('GROQ_API_KEY')
+        # Initialize the NVIDIA NIM OpenAI-compatible endpoint.
+        api_key = os.getenv('NIM_API_KEY')
         if not api_key:
-            raise ValueError("GROQ_API_KEY environment variable not set")
-        self.client = Groq(api_key=api_key)
+            raise ValueError("NIM_API_KEY environment variable not set")
+        self.api_key = api_key
+        self.base_url = os.getenv(
+            'NIM_BASE_URL', 'https://integrate.api.nvidia.com/v1'
+        ).rstrip('/')
+        self.model = os.getenv(
+            'NIM_MODEL', 'nvidia/nemotron-3-super-120b-a12b'
+        )
+        self.client = httpx.Client(timeout=120.0)
     
     def extract_all_leads(self) -> Dict[str, Dict]:
         """Extract investment leads for all companies with evidence files"""
@@ -62,7 +69,7 @@ class InvestmentLeadExtractor:
     
     def _extract_leads_with_llm(self, company: str, evidence: str) -> Dict:
         """
-        Call Groq LLM to analyze financial evidence and extract structured leads
+        Call NVIDIA NIM to analyze financial evidence and extract structured leads
         Matches friend's approach but with investment context
         """
         
@@ -78,6 +85,10 @@ For each opportunity/risk/catalyst:
 - evidence: Specific data points from financial evidence
 - potential/severity/impact: High, Medium, or Low
 - timeframe/mitigation: Additional context
+
+Do not calculate, estimate, score, compare, or rank any financial result. Only
+explain values already present in the supplied evidence. The application owns
+all arithmetic and ordering.
 
 Return ONLY valid JSON in this format:
 {
@@ -104,18 +115,23 @@ Financial Evidence:
 
 Analyze this financial data and return JSON with investment opportunities, risks, and catalysts."""
 
-        # Call Groq API
-        response = self.client.chat.completions.create(
-            model="llama-3.1-70b-versatile",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            temperature=0.2,
-            max_tokens=2000
+        response = self.client.post(
+            f"{self.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {self.api_key}"},
+            json={
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.2,
+                "top_p": 0.7,
+                "max_tokens": 2000,
+                "stream": False,
+            },
         )
-        
-        content = response.choices[0].message.content
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
         
         # Extract JSON (robust extraction from friend's code)
         json_text = self._extract_first_json_block(content)

@@ -3,10 +3,9 @@ Chatbot routes - API endpoints for both chatbot services
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Dict, Optional, Any
 import json
-import os
 
 from app.database import get_db
 from app.models.report import Report
@@ -15,6 +14,7 @@ from app.routes.auth import oauth2_scheme
 from app.services import auth_service
 from app.services.chatbot_service import chatbot_service
 from app.services.agentic_analyst import agentic_analyst
+from app.services.artifact_service import EXTRACTED_JSON, materialize_artifact
 
 # Note: Prefix added for frontend compatibility
 router = APIRouter(prefix="/chatbot", tags=["Chatbot"])
@@ -28,7 +28,7 @@ class ChatMessage(BaseModel):
 
 class AgenticQuery(BaseModel):
     """Agentic analyst query schema"""
-    query: str
+    query: str = Field(min_length=1, max_length=2000)
 
 
 class ChatRequest(BaseModel):
@@ -48,7 +48,7 @@ class ChatResponse(BaseModel):
 
 class AgenticRequest(BaseModel):
     """Agentic analyst request schema (legacy support)"""
-    query: str
+    query: str = Field(min_length=1, max_length=2000)
     report_id: int
 
 
@@ -56,7 +56,7 @@ class AgenticResponse(BaseModel):
     """Agentic analyst response schema"""
     success: bool
     query: str
-    code: Optional[str] = None
+    tool_call: Optional[Dict[str, Any]] = None
     result: Optional[Any] = None
     explanation: str
     error: Optional[str] = None
@@ -108,14 +108,17 @@ async def chat_with_report(
         )
     
     # Load financial data
-    if not os.path.exists(report.extracted_data_path):
+    try:
+        with materialize_artifact(
+            db, report.id, user.id, EXTRACTED_JSON, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                data = json.load(data_file)
+    except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Financial data not found"
         )
-    
-    with open(report.extracted_data_path, 'r') as f:
-        data = json.load(f)
     
     # Pass the entire data object (it already has metadata, financial_statements, etc.)
     financial_data = data
@@ -252,16 +255,7 @@ async def agentic_analysis(
     db: Session = Depends(get_db)
 ):
     """
-    Perform agentic analysis with code execution
-    
-    This endpoint uses AI to generate and execute Python code
-    for deep financial analysis. The AI agent:
-    1. Analyzes your query
-    2. Generates Python code
-    3. Executes code safely on Excel data
-    4. Returns results with explanation
-    
-    Includes retry logic and error recovery for 90%+ success rate.
+    Select and run one validated, allow-listed analytical tool.
     
     Args:
         report_id: ID of the report to analyze
@@ -270,7 +264,7 @@ async def agentic_analysis(
         db: Database session
         
     Returns:
-        AgenticResponse with code, results, and explanation
+        AgenticResponse with the validated tool call and backend results
     """
     # Authenticate
     user = auth_service.get_current_user(db, token)
@@ -292,107 +286,36 @@ async def agentic_analysis(
             detail="Report not found"
         )
     
-    # Check if Excel file exists
-    if not report.excel_path or not os.path.exists(report.excel_path):
+    # Load financial data for context
+    try:
+        with materialize_artifact(
+            db, report.id, user.id, EXTRACTED_JSON, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                data = json.load(data_file)
+    except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Excel file not found"
+            detail="Financial data not found"
         )
     
-    # Load financial data for context
-    with open(report.extracted_data_path, 'r') as f:
-        data = json.load(f)
-    
-    financial_data = data.get('financial_data', {})
+    financial_data = data.get('financial_data', data)
     
     try:
         # Perform agentic analysis
         result = agentic_analyst.analyze(
             query.query,
-            report.excel_path,
+            "",
             financial_data
         )
-        
+
         return AgenticResponse(**result)
-        
+
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Analysis error: {str(e)}"
         )
-
-
-@router.post("/agent/execute-code/{report_id}")
-async def execute_custom_code(
-    report_id: int,
-    code: str,
-    token: str = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-):
-    """
-    Execute custom Python code on report data (advanced users)
-    
-    This endpoint allows power users to execute their own Python code
-    on the Excel data. Use with caution - code is executed in a sandbox.
-    
-    Available DataFrames in code scope:
-    - income_statement
-    - balance_sheet
-    - cash_flow
-    - segments
-    - geographic
-    - key_metrics
-    
-    Args:
-        report_id: ID of the report
-        code: Python code to execute (must set 'result' variable)
-        token: Authentication token
-        db: Database session
-        
-    Returns:
-        Dictionary with success status and result/error
-    """
-    user = auth_service.get_current_user(db, token)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication"
-        )
-    
-    report = db.query(Report).filter(
-        Report.id == report_id,
-        Report.user_id == user.id
-    ).first()
-    
-    if not report:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Report not found"
-        )
-    
-    if not report.excel_path or not os.path.exists(report.excel_path):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Excel file not found"
-        )
-    
-    try:
-        # Load Excel data
-        df_dict = agentic_analyst._load_excel_sheets(report.excel_path)
-        
-        # Execute code
-        result = agentic_analyst._execute_code(code, df_dict)
-        
-        return {
-            "success": True,
-            "result": result
-        }
-        
-    except Exception as e:
-        return {
-            "success": False,
-            "error": str(e)
-        }
 
 
 # ==================== Legacy Endpoints (Backward Compatibility) ====================
@@ -472,17 +395,21 @@ def agentic_analyst_endpoint(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     
-    if not report.excel_path:
-        raise HTTPException(status_code=400, detail="No Excel file available for this report")
-    
-    if not report.extracted_data:
+    try:
+        with materialize_artifact(
+            db, report.id, current_user.id, EXTRACTED_JSON, suffix=".json"
+        ) as extracted_path:
+            with open(extracted_path, "r", encoding="utf-8") as data_file:
+                extracted_data = json.load(data_file)
+    except FileNotFoundError:
         raise HTTPException(status_code=400, detail="No extracted data available")
-    
+    financial_data = extracted_data.get("financial_data", extracted_data)
+
     # Process with agentic analyst
     result = agentic_analyst.analyze(
         user_query=request.query,
-        excel_path=report.excel_path,
-        financial_data=report.extracted_data
+        excel_path="",
+        financial_data=financial_data
     )
     
     return AgenticResponse(**result)

@@ -4,10 +4,25 @@ Supports: Report emails, Lead analysis, Investment opportunities
 """
 from sendgrid import SendGridAPIClient
 from sendgrid.helpers.mail import Mail, Attachment, FileContent, FileName, FileType, Disposition
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 import base64
 import os
 from app.config import settings
+from app.services.financial_calculations import calculate_lead_assessment
+
+
+def _current_amount(value: Any) -> float:
+    if isinstance(value, dict):
+        for key in ("current", "current_year", "value", "amount"):
+            if key in value:
+                value = value[key]
+                break
+        else:
+            return 0.0
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 class EmailService:
@@ -176,14 +191,44 @@ class EmailService:
         """Generate HTML email template for report"""
         
         # Extract revenue (handle different formats)
-        revenue_current = financial_data.get('revenue', 0)
+        revenue_current = _current_amount(financial_data.get('revenue', 0))
         revenue_previous = 0
         if 'revenue_history' in financial_data and financial_data['revenue_history']:
-            revenue_previous = financial_data['revenue_history'][0] if len(financial_data['revenue_history']) > 0 else 0
-        
-        # Extract growth predictions
-        growth_rate = predictions.get('growth_rate', 0)
-        confidence_interval = predictions.get('confidence_interval', {})
+            revenue_previous = _current_amount(financial_data['revenue_history'][0])
+
+        analysis_mode = predictions.get("analysis_mode")
+        if analysis_mode == "scenario_projection":
+            scenario_items = []
+            for scenario in predictions.get("scenarios", []):
+                name = str(scenario.get("name", "scenario")).title()
+                rate = scenario.get("growth_rate")
+                rate_text = f"{rate:.2f}% per period" if isinstance(rate, (int, float)) else "rate unavailable"
+                points = ", ".join(
+                    f"{point.get('period', 'Next period')}: {_current_amount(point.get('value')):,.2f}"
+                    for point in scenario.get("projections", [])
+                )
+                scenario_items.append(f"<li><strong>{name}</strong> ({rate_text}): {points}</li>")
+            forecasting_html = f"""
+                <h3>Revenue Scenario Projection</h3>
+                <p>The available evidence does not support labeling these paths as a forecast. They are conditional illustrations with no assigned probabilities.</p>
+                <ul>{''.join(scenario_items)}</ul>
+            """
+        elif analysis_mode == "forecast":
+            forecast_items = []
+            for point in predictions.get("forecast", []):
+                growth = point.get("growth_rate")
+                growth_text = f", {growth:.2f}% period growth" if isinstance(growth, (int, float)) else ""
+                forecast_items.append(
+                    f"<li><strong>{point.get('period', 'Next period')}</strong>: "
+                    f"{_current_amount(point.get('value')):,.2f}{growth_text}</li>"
+                )
+            forecasting_html = f"""
+                <h3>Validated Revenue Forecast</h3>
+                <p>The selected method beat the naive baseline in walk-forward validation.</p>
+                <ul>{''.join(forecast_items)}</ul>
+            """
+        else:
+            forecasting_html = "<h3>Forecasting Assessment</h3><p>No forecasting assessment is available.</p>"
         
         # Extract recommendations
         recommendations = predictions.get('recommendations', [])
@@ -270,9 +315,7 @@ class EmailService:
             </div>
             
             <div class="highlight">
-                <h3>Growth Prediction</h3>
-                <p><strong>Predicted Growth Rate:</strong> {growth_rate:.2f}%</p>
-                <p><strong>Confidence Interval:</strong> {confidence_interval.get('lower', 0):.2f}% to {confidence_interval.get('upper', 0):.2f}%</p>
+                {forecasting_html}
             </div>
             
             <h3>Key Recommendations</h3>
@@ -433,59 +476,24 @@ class EmailService:
             Lead analysis with investment score and recommendations
         """
         
-        # Extract metrics (handle different formats)
-        metrics = financial_data.get('key_metrics', {})
-        growth_rate = predictions.get('growth_rate', 0)
-        
-        # Calculate investment score (0-100)
-        score = 50  # Base score
-        
-        # Growth impact
-        if growth_rate > 15:
-            score += 20
-        elif growth_rate > 10:
-            score += 15
-        elif growth_rate > 5:
-            score += 10
-        elif growth_rate < 0:
-            score -= 15
-        
-        # ROE impact
-        roe = metrics.get('roe', 0)
-        if roe and roe > 20:
-            score += 15
-        elif roe and roe > 15:
-            score += 10
-        elif roe and roe < 5:
-            score -= 10
-        
-        # Debt impact
-        debt_ratio = metrics.get('debt_to_equity', 0)
-        if debt_ratio and debt_ratio < 0.5:
-            score += 10
-        elif debt_ratio and debt_ratio > 1.5:
-            score -= 10
-        
-        # Ensure score is between 0-100
-        score = max(0, min(100, score))
-        
-        # Identify strengths
-        strengths = []
-        if growth_rate > 10:
-            strengths.append(f"Strong growth trajectory: {growth_rate:.1f}% predicted")
-        if roe and roe > 15:
-            strengths.append(f"Excellent ROE: {roe:.1f}%")
-        if debt_ratio and debt_ratio < 0.5:
-            strengths.append(f"Conservative debt levels: {debt_ratio:.2f}")
-        
-        # Identify risks
-        risks = []
-        if growth_rate < 0:
-            risks.append("Negative growth predicted")
-        if roe and roe < 5:
-            risks.append("Low return on equity")
-        if debt_ratio and debt_ratio > 1.5:
-            risks.append("High debt-to-equity ratio")
+        assessment = calculate_lead_assessment(financial_data, predictions)
+        score = assessment["investment_score"]
+        is_scenario_projection = predictions.get("analysis_mode") == "scenario_projection"
+
+        strengths = [
+            f"{row['signal']}: {row['value']:.2f} ({row['points']:+d} points)"
+            for row in assessment["contributions"]
+            if row["points"] > 0
+        ]
+        risks = [
+            f"{row['signal']}: {row['value']:.2f} ({row['points']:+d} points)"
+            for row in assessment["contributions"]
+            if row["points"] < 0
+        ]
+        if is_scenario_projection:
+            risks.append(
+                "Revenue outlook is scenario-only; no single forecast or probability is supported."
+            )
         
         # Action items
         actions = []
@@ -505,7 +513,10 @@ class EmailService:
             "key_strengths": strengths,
             "risk_factors": risks,
             "action_items": actions,
-            "recommendation": self._get_investment_recommendation(score)
+            "recommendation": self._get_investment_recommendation(score),
+            "confidence": assessment["confidence"],
+            "calculation_engine": assessment["calculation_engine"],
+            "score_contributions": assessment["contributions"],
         }
     
     def _get_investment_recommendation(self, score: int) -> str:

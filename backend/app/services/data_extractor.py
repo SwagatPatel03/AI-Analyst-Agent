@@ -2,12 +2,12 @@ from typing import Dict, Any
 import json
 import os
 from app.services.pdf_processor import pdf_processor
-from app.utils.gemini_client import GeminiClient
+from app.utils.gemini_client import NIMFinancialClient
 
 class DataExtractor:
     
     def __init__(self):
-        self.gemini_client = GeminiClient()
+        self.nim_client = NIMFinancialClient()
     
     def extract_from_pdf(self, file_path: str, company_name: str) -> Dict[str, Any]:
         """Main extraction pipeline"""
@@ -30,14 +30,14 @@ class DataExtractor:
         tables = pdf_processor.extract_tables(file_path)
         print(f"✅ Found {len(tables)} tables")
         
-        # Step 4: Use Gemini AI to extract structured financial data
-        print("\nStep 4/6: Using Gemini AI to extract financial data (this may take 1-2 minutes)...")
-        financial_data = self.gemini_client.extract_financial_data(cleaned_text, company_name)
+        # Step 4: Use NVIDIA NIM to extract structured financial data.
+        print("\nStep 4/6: Using NVIDIA NIM to extract financial data (this may take 1-2 minutes)...")
+        financial_data = self.nim_client.extract_financial_data(cleaned_text, company_name)
         print("✅ Financial data extracted successfully")
         
         # Step 5: Extract ML-ready data for predictions
         print("\nStep 5/6: Extracting ML-ready data for predictions...")
-        ml_ready_data = self.gemini_client.extract_ml_ready_data(cleaned_text, company_name)
+        ml_ready_data = self.nim_client.extract_ml_ready_data(cleaned_text, company_name)
         print("✅ ML-ready data extracted successfully")
         
         # Step 6: Add metadata
